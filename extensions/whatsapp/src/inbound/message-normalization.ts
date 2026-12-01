@@ -141,18 +141,18 @@ export function createWhatsAppInboundMessageNormalizer(options: {
       await shared;
       return;
     }
-    if (!getGlobalHookRunner()?.hasHooks("staff_message")) {
-      logStaffPause(message.chat, pauseMinutes, recordStaffPauseEnd({ ...chatKey, pauseEndsAt }));
-      return;
-    }
-    const ownSend = isClaimedAsOwnSend(message).then((claimed) => {
+    const ownSend = isClaimedAsOwnSend(message).then(async (claimed) => {
       if (claimed) {
         if (ownSendKey) {
           rememberOwnSend({ ...ownSendKey, pauseMinutes });
         }
         logOwnSend(message.chat);
       } else {
-        logStaffPause(message.chat, pauseMinutes, recordStaffPauseEnd({ ...chatKey, pauseEndsAt }));
+        logStaffPause(
+          message.chat,
+          pauseMinutes,
+          await recordStaffPauseEnd({ ...chatKey, pauseEndsAt }),
+        );
       }
       return claimed;
     });
@@ -166,7 +166,7 @@ export function createWhatsAppInboundMessageNormalizer(options: {
   ): Promise<number | undefined> => {
     const readPauseEnd = () =>
       getActiveStaffPauseEnd({ accountId: options.accountId, chat, receivedAtMs });
-    const existingPauseEnd = readPauseEnd();
+    const existingPauseEnd = await readPauseEnd();
     if (existingPauseEnd !== undefined) {
       return existingPauseEnd;
     }

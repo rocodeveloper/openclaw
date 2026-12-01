@@ -1,6 +1,8 @@
 import { DEFAULT_INGRESS_RETRY_DEAD_LETTER_MIN_AGE_MS } from "openclaw/plugin-sdk/channel-outbound";
 import type { OpenClawConfig } from "openclaw/plugin-sdk/config-contracts";
-import { beforeEach, describe, expect, it } from "vitest";
+import type { PluginRuntime } from "openclaw/plugin-sdk/core";
+import { createPluginRuntimeStore } from "openclaw/plugin-sdk/runtime-store";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WhatsAppConfigSchema } from "../../config-api.js";
 import {
   describeStaffPause,
@@ -8,10 +10,16 @@ import {
   isRememberedOwnSend,
   maskChatForLog,
   recordStaffMessage,
+  recordStaffPauseEnd,
   rememberOwnSend,
   resetStaffPauses,
   resolveStaffPauseMinutes,
 } from "./staff-pause.js";
+
+const whatsAppRuntimeStore = createPluginRuntimeStore<PluginRuntime>({
+  pluginId: "whatsapp",
+  errorMessage: "WhatsApp runtime not initialized",
+});
 
 const chat = { accountId: "acct-a", chat: "+15550001234" };
 const pauseMinutes = 30;
@@ -68,91 +76,107 @@ describe("WhatsApp staff pause config", () => {
 
 describe("WhatsApp staff pause", () => {
   beforeEach(() => {
+    whatsAppRuntimeStore.clearRuntime();
     resetStaffPauses();
   });
 
-  it("pauses the chat for the configured minutes after a staff message", () => {
-    const pauseEndsAt = recordStaffMessage({ ...chat, pauseMinutes, now });
+  it("pauses the chat for the configured minutes after a staff message", async () => {
+    const pauseEndsAt = await recordStaffMessage({ ...chat, pauseMinutes, now });
 
     expect(pauseEndsAt).toBe(now + pauseMs);
-    expect(getActiveStaffPauseEnd({ ...chat, receivedAtMs: now + 1 })).toBe(pauseEndsAt);
-    expect(getActiveStaffPauseEnd({ ...chat, receivedAtMs: now + pauseMs - 1 })).toBe(pauseEndsAt);
+    expect(await getActiveStaffPauseEnd({ ...chat, receivedAtMs: now + 1 })).toBe(pauseEndsAt);
+    expect(await getActiveStaffPauseEnd({ ...chat, receivedAtMs: now + pauseMs - 1 })).toBe(
+      pauseEndsAt,
+    );
   });
 
-  it("uses a different configured value", () => {
-    const pauseEndsAt = recordStaffMessage({ ...chat, pauseMinutes: 2, now });
+  it("uses a different configured value", async () => {
+    const pauseEndsAt = await recordStaffMessage({ ...chat, pauseMinutes: 2, now });
 
     expect(pauseEndsAt).toBe(now + 2 * 60_000);
-    expect(getActiveStaffPauseEnd({ ...chat, receivedAtMs: now + 2 * 60_000 })).toBe(undefined);
+    expect(await getActiveStaffPauseEnd({ ...chat, receivedAtMs: now + 2 * 60_000 })).toBe(
+      undefined,
+    );
   });
 
-  it("does not pause when the configured value is 0", () => {
-    const pauseEndsAt = recordStaffMessage({ ...chat, pauseMinutes: 0, now });
+  it("does not pause when the configured value is 0", async () => {
+    const pauseEndsAt = await recordStaffMessage({ ...chat, pauseMinutes: 0, now });
 
     expect(pauseEndsAt).toBe(undefined);
-    expect(getActiveStaffPauseEnd({ ...chat, receivedAtMs: now })).toBe(undefined);
+    expect(await getActiveStaffPauseEnd({ ...chat, receivedAtMs: now })).toBe(undefined);
   });
 
-  it("ends the pause when the duration has passed", () => {
-    recordStaffMessage({ ...chat, pauseMinutes, now });
+  it("ends the pause when the duration has passed", async () => {
+    await recordStaffMessage({ ...chat, pauseMinutes, now });
 
-    expect(getActiveStaffPauseEnd({ ...chat, receivedAtMs: now + pauseMs })).toBe(undefined);
+    expect(await getActiveStaffPauseEnd({ ...chat, receivedAtMs: now + pauseMs })).toBe(undefined);
   });
 
-  it("moves the end forward with each further staff message", () => {
-    recordStaffMessage({ ...chat, pauseMinutes, now });
+  it("moves the end forward with each further staff message", async () => {
+    await recordStaffMessage({ ...chat, pauseMinutes, now });
     const later = now + 10 * 60_000;
 
-    const pauseEndsAt = recordStaffMessage({ ...chat, pauseMinutes, now: later });
+    const pauseEndsAt = await recordStaffMessage({ ...chat, pauseMinutes, now: later });
 
     expect(pauseEndsAt).toBe(later + pauseMs);
-    expect(getActiveStaffPauseEnd({ ...chat, receivedAtMs: now + pauseMs + 1 })).toBe(pauseEndsAt);
-  });
-
-  it("keeps other chats and other accounts unpaused", () => {
-    recordStaffMessage({ ...chat, pauseMinutes, now });
-
-    expect(getActiveStaffPauseEnd({ ...chat, chat: "+15550009999", receivedAtMs: now })).toBe(
-      undefined,
-    );
-    expect(getActiveStaffPauseEnd({ ...chat, accountId: "default", receivedAtMs: now })).toBe(
-      undefined,
+    expect(await getActiveStaffPauseEnd({ ...chat, receivedAtMs: now + pauseMs + 1 })).toBe(
+      pauseEndsAt,
     );
   });
 
-  it("counts the pause from the time the staff message was sent", () => {
+  it("keeps other chats and other accounts unpaused", async () => {
+    await recordStaffMessage({ ...chat, pauseMinutes, now });
+
+    expect(await getActiveStaffPauseEnd({ ...chat, chat: "+15550009999", receivedAtMs: now })).toBe(
+      undefined,
+    );
+    expect(await getActiveStaffPauseEnd({ ...chat, accountId: "default", receivedAtMs: now })).toBe(
+      undefined,
+    );
+  });
+
+  it("counts the pause from the time the staff message was sent", async () => {
     const sentAtMs = now - 10 * 60_000;
 
-    const pauseEndsAt = recordStaffMessage({ ...chat, pauseMinutes, sentAtMs, now });
+    const pauseEndsAt = await recordStaffMessage({ ...chat, pauseMinutes, sentAtMs, now });
 
     expect(pauseEndsAt).toBe(sentAtMs + pauseMs);
   });
 
-  it("ignores a staff message that is older than the pause duration", () => {
-    const pauseEndsAt = recordStaffMessage({ ...chat, pauseMinutes, sentAtMs: now - pauseMs, now });
+  it("ignores a staff message that is older than the pause duration", async () => {
+    const pauseEndsAt = await recordStaffMessage({
+      ...chat,
+      pauseMinutes,
+      sentAtMs: now - pauseMs,
+      now,
+    });
 
     expect(pauseEndsAt).toBe(undefined);
-    expect(getActiveStaffPauseEnd({ ...chat, receivedAtMs: now })).toBe(undefined);
+    expect(await getActiveStaffPauseEnd({ ...chat, receivedAtMs: now })).toBe(undefined);
   });
 
-  it("does not shorten an active pause when an older staff message arrives late", () => {
-    const pauseEndsAt = recordStaffMessage({ ...chat, pauseMinutes, now });
+  it("does not shorten an active pause when an older staff message arrives late", async () => {
+    const pauseEndsAt = await recordStaffMessage({ ...chat, pauseMinutes, now });
 
-    recordStaffMessage({ ...chat, pauseMinutes, sentAtMs: now - 5 * 60_000, now: now + 1 });
+    await recordStaffMessage({ ...chat, pauseMinutes, sentAtMs: now - 5 * 60_000, now: now + 1 });
 
-    expect(getActiveStaffPauseEnd({ ...chat, receivedAtMs: now + 2 })).toBe(pauseEndsAt);
+    expect(await getActiveStaffPauseEnd({ ...chat, receivedAtMs: now + 2 })).toBe(pauseEndsAt);
   });
 
-  it("keeps an ended pause for messages received before its end, and forgets it once the durable replay window after the end has passed", () => {
-    const pauseEndsAt = recordStaffMessage({ ...chat, pauseMinutes, now });
+  it("keeps an ended pause for messages received before its end, and forgets it once the durable replay window after the end has passed", async () => {
+    const pauseEndsAt = await recordStaffMessage({ ...chat, pauseMinutes, now });
     const otherChat = { ...chat, chat: "+15550009999" };
     const replayWindowMs = DEFAULT_INGRESS_RETRY_DEAD_LETTER_MIN_AGE_MS;
 
-    recordStaffMessage({ ...otherChat, pauseMinutes, now: now + pauseMs + replayWindowMs - 1 });
-    expect(getActiveStaffPauseEnd({ ...chat, receivedAtMs: now + 1 })).toBe(pauseEndsAt);
+    await recordStaffMessage({
+      ...otherChat,
+      pauseMinutes,
+      now: now + pauseMs + replayWindowMs - 1,
+    });
+    expect(await getActiveStaffPauseEnd({ ...chat, receivedAtMs: now + 1 })).toBe(pauseEndsAt);
 
-    recordStaffMessage({ ...otherChat, pauseMinutes, now: now + pauseMs + replayWindowMs });
-    expect(getActiveStaffPauseEnd({ ...chat, receivedAtMs: now + 1 })).toBe(undefined);
+    await recordStaffMessage({ ...otherChat, pauseMinutes, now: now + pauseMs + replayWindowMs });
+    expect(await getActiveStaffPauseEnd({ ...chat, receivedAtMs: now + 1 })).toBe(undefined);
   });
 
   it("describes the pause for the log line", () => {
@@ -180,5 +204,135 @@ describe("WhatsApp staff pause", () => {
     expect(isRememberedOwnSend({ ...message, messageId: "template-2", now })).toBe(false);
     expect(isRememberedOwnSend({ ...message, chat: "+15550009999", now })).toBe(false);
     expect(isRememberedOwnSend({ ...message, accountId: "default", now })).toBe(false);
+  });
+});
+
+describe("WhatsApp staff pause when its store is not usable", () => {
+  type StoreStub = {
+    entries: () => Promise<Array<{ key: string; value: unknown }>>;
+    register: (key: string, value: unknown) => Promise<void>;
+  };
+
+  const otherChat = { ...chat, chat: "+441134960002" };
+  const storeFailure = Object.assign(new Error(`row of ${chat.chat} is broken`), {
+    name: "PluginStateStoreError",
+    code: "PLUGIN_STATE_READ_FAILED",
+  });
+  const never = () => new Promise<never>(() => {});
+
+  function useStore(openKeyedStore: () => StoreStub) {
+    const warn = vi.fn();
+    whatsAppRuntimeStore.setRuntime({
+      state: { openKeyedStore },
+      logging: { getChildLogger: () => ({ warn }) },
+    } as never);
+    return warn;
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ now });
+    resetStaffPauses();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    whatsAppRuntimeStore.clearRuntime();
+    resetStaffPauses();
+  });
+
+  it.each<{ name: string; openKeyedStore: () => StoreStub }>([
+    {
+      name: "cannot be opened",
+      openKeyedStore: () => {
+        throw storeFailure;
+      },
+    },
+    {
+      name: "refuses each read and write",
+      openKeyedStore: () => ({
+        entries: async () => {
+          throw storeFailure;
+        },
+        register: async () => {
+          throw storeFailure;
+        },
+      }),
+    },
+  ])("keeps the pause in memory with one warning when the store $name", async (store) => {
+    const warn = useStore(store.openKeyedStore);
+
+    const pauseEndsAt = await recordStaffMessage({ ...chat, pauseMinutes, now });
+    await recordStaffMessage({ ...otherChat, pauseMinutes, now });
+
+    expect(pauseEndsAt).toBe(now + pauseMs);
+    expect(await getActiveStaffPauseEnd({ ...chat, receivedAtMs: now + 1 })).toBe(now + pauseMs);
+    expect(warn.mock.calls).toEqual([
+      [
+        "WhatsApp persistent staff pause state failed",
+        { name: "PluginStateStoreError", code: "PLUGIN_STATE_READ_FAILED" },
+      ],
+    ]);
+  });
+
+  it("stores no pause that no durable replay can need any more", async () => {
+    const storedValues: unknown[] = [];
+    useStore(() => ({
+      entries: async () => [],
+      register: async (_key, value) => {
+        storedValues.push(value);
+      },
+    }));
+    const replayWindowMs = DEFAULT_INGRESS_RETRY_DEAD_LETTER_MIN_AGE_MS;
+
+    await recordStaffPauseEnd({ ...chat, pauseEndsAt: now - replayWindowMs + 1 });
+    await recordStaffPauseEnd({ ...otherChat, pauseEndsAt: now - replayWindowMs });
+
+    expect(storedValues).toEqual([now - replayWindowMs + 1]);
+  });
+
+  it("waits at most 2000 ms for a read and for a write that never answer", async () => {
+    const warn = useStore(() => ({ entries: never, register: never }));
+    const recorded = recordStaffMessage({ ...chat, pauseMinutes, now });
+
+    await vi.advanceTimersByTimeAsync(2_000);
+    const pauseEndDuringWrite = await getActiveStaffPauseEnd({ ...chat, receivedAtMs: now + 1 });
+    await vi.advanceTimersByTimeAsync(2_000);
+
+    expect(pauseEndDuringWrite).toBe(now + pauseMs);
+    expect(await recorded).toBe(now + pauseMs);
+    expect(warn.mock.calls).toEqual([
+      ["WhatsApp persistent staff pause state failed", { name: "TimeoutError", code: "ETIMEDOUT" }],
+    ]);
+  });
+
+  it("restores the pauses of a read that answers after the wait, without rows that hold no pause end", async () => {
+    const storedRows: Array<{ key: string; value: unknown }> = [];
+    useStore(() => ({
+      entries: async () => [],
+      register: async (key, value) => {
+        storedRows.push({ key, value: storedRows.length === 0 ? String(value) : value });
+      },
+    }));
+    await recordStaffMessage({ ...otherChat, pauseMinutes, now });
+    await recordStaffMessage({ ...chat, pauseMinutes, now });
+    resetStaffPauses();
+    let answerRead: (rows: Array<{ key: string; value: unknown }>) => void = () => {};
+    useStore(() => ({
+      entries: () =>
+        new Promise((resolve) => {
+          answerRead = resolve;
+        }),
+      register: async () => {},
+    }));
+
+    const readDuringWait = getActiveStaffPauseEnd({ ...chat, receivedAtMs: now + 1 });
+    await vi.advanceTimersByTimeAsync(2_000);
+    const pauseEndAfterWait = await readDuringWait;
+    answerRead(storedRows);
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(pauseEndAfterWait).toBe(undefined);
+    expect(await getActiveStaffPauseEnd({ ...chat, receivedAtMs: now + 1 })).toBe(now + pauseMs);
+    expect(await getActiveStaffPauseEnd({ ...otherChat, receivedAtMs: now + 1 })).toBe(undefined);
   });
 });

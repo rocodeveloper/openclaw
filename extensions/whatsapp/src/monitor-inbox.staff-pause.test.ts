@@ -1,3 +1,4 @@
+import { DEFAULT_INGRESS_RETRY_DEAD_LETTER_MIN_AGE_MS } from "openclaw/plugin-sdk/channel-outbound";
 import {
   addTestHook,
   createEmptyPluginRegistry,
@@ -5,7 +6,9 @@ import {
   resetGlobalHookRunner,
   type PluginHookRegistration,
 } from "openclaw/plugin-sdk/channel-test-helpers";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import type { PluginRuntime } from "openclaw/plugin-sdk/core";
+import { createPluginStateKeyedStoreForTests } from "openclaw/plugin-sdk/plugin-state-test-runtime";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { serializeWhatsAppDurableInboundMessage } from "./inbound/durable-payload.js";
 import {
   createWhatsAppDurableInboundMessageId,
@@ -23,6 +26,7 @@ import {
   waitForInboundWorkDrained,
   waitForMessageCalls,
 } from "./monitor-inbox.test-harness.js";
+import { getWhatsAppRuntime, setWhatsAppRuntime } from "./runtime.js";
 
 describe("web monitor inbox", () => {
   installWebMonitorInboxUnitTestHooks();
@@ -531,5 +535,118 @@ describe("staff_message hook before the WhatsApp staff pause", () => {
     } finally {
       await listener.close();
     }
+  });
+});
+
+describe("WhatsApp staff pause across a gateway restart", () => {
+  installWebMonitorInboxUnitTestHooks();
+
+  const pauseStoreOptions = { namespace: "whatsapp.staff-pauses", maxEntries: 10_000 };
+  const openPauseStore = vi.fn();
+
+  const openStateStore: PluginRuntime["state"]["openKeyedStore"] = (options) => {
+    if (options.namespace === pauseStoreOptions.namespace) {
+      openPauseStore();
+    }
+    return createPluginStateKeyedStoreForTests("whatsapp", {
+      ...options,
+      env: { ...process.env, OPENCLAW_STATE_DIR: getWhatsAppRuntime().state.resolveStateDir() },
+    });
+  };
+
+  beforeEach(() => {
+    openPauseStore.mockReset();
+    const runtime = getWhatsAppRuntime();
+    setWhatsAppRuntime({
+      ...runtime,
+      state: { ...runtime.state, openKeyedStore: openStateStore },
+    });
+  });
+
+  async function restartGateway() {
+    (await import("./inbound/staff-pause.js")).resetStaffPauses();
+  }
+
+  async function sendStaffMessage(id: string, sentAtMs: number) {
+    await withInbox(async ({ sock }) => {
+      emitFromPhone(sock, id, sentAtMs / 1000);
+      await waitForInboundWorkDrained();
+    });
+  }
+
+  async function sendersAnsweredAt(nowMs: number, idPrefix: string) {
+    vi.setSystemTime(nowMs);
+    return withInbox(async ({ onMessage, sock }) => {
+      emitGuestMessages(sock, idPrefix);
+      await waitForInboundWorkDrained();
+      return agentSenders(onMessage);
+    });
+  }
+
+  it("holds guest messages until the original end of the pause, also after a staff message with a shorter configured pause", async () => {
+    const startMs = freezeClock();
+    configureStaffPause(30);
+    await sendStaffMessage("staff-before-restart", startMs);
+
+    await restartGateway();
+    configureStaffPause(5);
+    vi.setSystemTime(startMs + 60_000);
+    await sendStaffMessage("staff-after-restart", startMs + 60_000);
+
+    expect(await sendersAnsweredAt(startMs + 30 * 60_000 - 1_000, "before-end")).toEqual(["+888"]);
+    expect(await sendersAnsweredAt(startMs + 30 * 60_000, "after-end")).toEqual(["+888", "+999"]);
+  });
+
+  it("answers guests without opening the pause store when the pause is off after the restart", async () => {
+    const startMs = freezeClock();
+    configureStaffPause(30);
+    await sendStaffMessage("staff-before-off", startMs);
+    const opensWhileOn = openPauseStore.mock.calls.length;
+
+    await restartGateway();
+    configureStaffPause(0);
+    await sendStaffMessage("staff-while-off", startMs);
+
+    expect(await sendersAnsweredAt(startMs + 60_000, "while-off")).toEqual(["+888", "+999"]);
+    expect(opensWhileOn).toBeGreaterThan(0);
+    expect(openPauseStore.mock.calls.length).toBe(opensWhileOn);
+  });
+
+  it("reads the stored pauses again for the next message after a read failed", async () => {
+    const startMs = freezeClock();
+    configureStaffPause(30);
+    await sendStaffMessage("staff-before-read-failure", startMs);
+
+    await restartGateway();
+    openPauseStore.mockImplementation(() => {
+      throw new Error("state database is locked");
+    });
+    const sendersDuringFailure = await sendersAnsweredAt(startMs + 60_000, "read-failed");
+    openPauseStore.mockReset();
+
+    expect(sendersDuringFailure).toEqual(["+888", "+999"]);
+    expect(await sendersAnsweredAt(startMs + 120_000, "read-again")).toEqual(["+888"]);
+  });
+
+  it("stores a hashed chat and the pause end, and expires the row when no durable replay can need it", async () => {
+    const startMs = freezeClock();
+    configureStaffPause(30);
+    await sendStaffMessage("staff-stored", startMs - 10 * 60_000);
+
+    const rows = await openStateStore<number>(pauseStoreOptions).entries();
+
+    expect(
+      rows.map(({ key, value, createdAt, expiresAt = Number.NaN }) => ({
+        key,
+        value,
+        ttlMs: expiresAt - createdAt,
+      })),
+    ).toEqual([
+      {
+        key: "49cf7e05dbd79c0330c7842cb14c467fc734f8e6bc33645eb74836e4c9ee5015",
+        value: startMs + 20 * 60_000,
+        ttlMs: 20 * 60_000 + DEFAULT_INGRESS_RETRY_DEAD_LETTER_MIN_AGE_MS,
+      },
+    ]);
   });
 });

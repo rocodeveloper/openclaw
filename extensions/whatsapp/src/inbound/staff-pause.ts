@@ -1,12 +1,74 @@
+import { createHash } from "node:crypto";
 import { DEFAULT_INGRESS_RETRY_DEAD_LETTER_MIN_AGE_MS as LONGEST_DURABLE_REPLAY_DELAY_MS } from "openclaw/plugin-sdk/channel-outbound";
 import type { OpenClawConfig } from "openclaw/plugin-sdk/config-contracts";
+import { extractErrorCode, readErrorName } from "openclaw/plugin-sdk/error-runtime";
+import { createPluginStateErrorReporter } from "openclaw/plugin-sdk/plugin-state-runtime";
+import { raceWithTimeout } from "openclaw/plugin-sdk/time-runtime";
 import { resolveMergedWhatsAppAccountConfig } from "../account-config.js";
+import { getOptionalWhatsAppRuntime } from "../runtime.js";
+import { readStoredStaffPauses, storeStaffPauseEnd } from "./staff-pause-store.js";
+
+const STAFF_PAUSE_STORE_WAIT_MS = 2_000;
 
 const pauseEndsAtByChat = new Map<string, number>();
 const ownSendExpiresAtByMessage = new Map<string, number>();
+let storedPausesLoad: Promise<void> | undefined;
+let storeFailureReported = false;
+
+const warnStoreFailure = createPluginStateErrorReporter(
+  getOptionalWhatsAppRuntime,
+  "whatsapp",
+  "staff-pause-state",
+  "WhatsApp persistent staff pause state failed",
+  (error) => ({ name: readErrorName(error), code: extractErrorCode(error) }),
+);
+
+function reportStoreFailureOnce(error: unknown): void {
+  if (!storeFailureReported) {
+    storeFailureReported = true;
+    warnStoreFailure(error);
+  }
+}
+
+function throwStoreWaitExpired(): never {
+  throw Object.assign(new Error("staff pause store did not answer in time"), {
+    name: "TimeoutError",
+    code: "ETIMEDOUT",
+  });
+}
+
+async function settleWithinStoreWait(operation: () => Promise<void>): Promise<void> {
+  try {
+    await raceWithTimeout(operation, STAFF_PAUSE_STORE_WAIT_MS, throwStoreWaitExpired);
+  } catch (error) {
+    reportStoreFailureOnce(error);
+  }
+}
+
+async function mergeStoredPauses(): Promise<void> {
+  try {
+    for (const [chatKey, pauseEndsAt] of await readStoredStaffPauses()) {
+      extendPauseEnd(chatKey, pauseEndsAt);
+    }
+  } catch (error) {
+    storedPausesLoad = undefined;
+    throw error;
+  }
+}
+
+function loadStaffPauses(): Promise<void> {
+  storedPausesLoad ??= settleWithinStoreWait(mergeStoredPauses);
+  return storedPausesLoad;
+}
+
+function extendPauseEnd(chatKey: string, pauseEndsAt: number): number {
+  const extendedPauseEndsAt = Math.max(pauseEndsAtByChat.get(chatKey) ?? 0, pauseEndsAt);
+  pauseEndsAtByChat.set(chatKey, extendedPauseEndsAt);
+  return extendedPauseEndsAt;
+}
 
 function buildChatKey(params: { accountId: string; chat: string }): string {
-  return `${params.accountId}:${params.chat}`;
+  return createHash("sha256").update(`${params.accountId}\n${params.chat}`).digest("hex");
 }
 
 export function resolveStaffPauseMinutes(params: {
@@ -31,13 +93,13 @@ export function resolveStaffPauseEnd(params: {
   return pauseEndsAt > now ? pauseEndsAt : undefined;
 }
 
-export function recordStaffMessage(params: {
+export async function recordStaffMessage(params: {
   accountId: string;
   chat: string;
   pauseMinutes: number;
   sentAtMs?: number;
   now?: number;
-}): number | undefined {
+}): Promise<number | undefined> {
   const pauseEndsAt = resolveStaffPauseEnd(params);
   if (pauseEndsAt === undefined) {
     return undefined;
@@ -45,29 +107,37 @@ export function recordStaffMessage(params: {
   return recordStaffPauseEnd({ ...params, pauseEndsAt });
 }
 
-export function recordStaffPauseEnd(params: {
+export async function recordStaffPauseEnd(params: {
   accountId: string;
   chat: string;
   pauseEndsAt: number;
   now?: number;
-}): number {
+}): Promise<number> {
+  await loadStaffPauses();
   const now = params.now ?? Date.now();
   for (const [key, pauseEndsAt] of pauseEndsAtByChat) {
     if (pauseEndsAt + LONGEST_DURABLE_REPLAY_DELAY_MS <= now) {
       pauseEndsAtByChat.delete(key);
     }
   }
-  const key = buildChatKey(params);
-  const extendedPauseEndsAt = Math.max(pauseEndsAtByChat.get(key) ?? 0, params.pauseEndsAt);
-  pauseEndsAtByChat.set(key, extendedPauseEndsAt);
-  return extendedPauseEndsAt;
+  const chatKey = buildChatKey(params);
+  const pauseEndsAt = extendPauseEnd(chatKey, params.pauseEndsAt);
+  await settleWithinStoreWait(() =>
+    storeStaffPauseEnd({
+      chatKey,
+      pauseEndsAt,
+      ttlMs: Math.ceil(pauseEndsAt + LONGEST_DURABLE_REPLAY_DELAY_MS - now),
+    }),
+  );
+  return pauseEndsAt;
 }
 
-export function getActiveStaffPauseEnd(params: {
+export async function getActiveStaffPauseEnd(params: {
   accountId: string;
   chat: string;
   receivedAtMs: number;
-}): number | undefined {
+}): Promise<number | undefined> {
+  await loadStaffPauses();
   const pauseEndsAt = pauseEndsAtByChat.get(buildChatKey(params));
   return pauseEndsAt !== undefined && params.receivedAtMs < pauseEndsAt ? pauseEndsAt : undefined;
 }
@@ -122,4 +192,6 @@ export function maskChatForLog(chat: string): string {
 export function resetStaffPauses(): void {
   pauseEndsAtByChat.clear();
   ownSendExpiresAtByMessage.clear();
+  storedPausesLoad = undefined;
+  storeFailureReported = false;
 }
