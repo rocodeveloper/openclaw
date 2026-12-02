@@ -210,6 +210,7 @@ describe("WhatsApp staff pause", () => {
 describe("WhatsApp staff pause when its store is not usable", () => {
   type StoreStub = {
     entries: () => Promise<Array<{ key: string; value: unknown }>>;
+    lookup: () => Promise<unknown>;
     register: (key: string, value: unknown) => Promise<void>;
   };
 
@@ -253,6 +254,9 @@ describe("WhatsApp staff pause when its store is not usable", () => {
         entries: async () => {
           throw storeFailure;
         },
+        lookup: async () => {
+          throw storeFailure;
+        },
         register: async () => {
           throw storeFailure;
         },
@@ -278,6 +282,7 @@ describe("WhatsApp staff pause when its store is not usable", () => {
     const storedValues: unknown[] = [];
     useStore(() => ({
       entries: async () => [],
+      lookup: async () => undefined,
       register: async (_key, value) => {
         storedValues.push(value);
       },
@@ -290,8 +295,25 @@ describe("WhatsApp staff pause when its store is not usable", () => {
     expect(storedValues).toEqual([now - replayWindowMs + 1]);
   });
 
+  it("keeps a later stored pause end when the stored pauses could not be read", async () => {
+    const storedValues: unknown[] = [];
+    useStore(() => ({
+      entries: async () => {
+        throw storeFailure;
+      },
+      lookup: async () => now + pauseMs,
+      register: async (_key, value) => {
+        storedValues.push(value);
+      },
+    }));
+
+    await recordStaffMessage({ ...chat, pauseMinutes: 5, now });
+
+    expect(storedValues).toEqual([]);
+  });
+
   it("waits at most 2000 ms for a read and for a write that never answer", async () => {
-    const warn = useStore(() => ({ entries: never, register: never }));
+    const warn = useStore(() => ({ entries: never, lookup: never, register: never }));
     const recorded = recordStaffMessage({ ...chat, pauseMinutes, now });
 
     await vi.advanceTimersByTimeAsync(2_000);
@@ -309,6 +331,7 @@ describe("WhatsApp staff pause when its store is not usable", () => {
     const storedRows: Array<{ key: string; value: unknown }> = [];
     useStore(() => ({
       entries: async () => [],
+      lookup: async () => undefined,
       register: async (key, value) => {
         storedRows.push({ key, value: storedRows.length === 0 ? String(value) : value });
       },
@@ -322,6 +345,7 @@ describe("WhatsApp staff pause when its store is not usable", () => {
         new Promise((resolve) => {
           answerRead = resolve;
         }),
+      lookup: async () => undefined,
       register: async () => {},
     }));
 

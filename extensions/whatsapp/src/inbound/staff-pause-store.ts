@@ -25,7 +25,10 @@ export async function storeStaffPauseEnd(params: {
   if (params.ttlMs <= 0) {
     return;
   }
-  await openStaffPauseStore()?.register(params.chatKey, params.pauseEndsAt, {
-    ttlMs: params.ttlMs,
-  });
+  const store = openStaffPauseStore();
+  const storedPauseEndsAt = await store?.lookup(params.chatKey);
+  if (typeof storedPauseEndsAt === "number" && storedPauseEndsAt >= params.pauseEndsAt) {
+    return;
+  }
+  await store?.register(params.chatKey, params.pauseEndsAt, { ttlMs: params.ttlMs });
 }
