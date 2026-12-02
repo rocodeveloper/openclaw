@@ -43,6 +43,10 @@ import type {
   PluginHookMessageSendingResult,
   PluginHookMessageSentEvent,
 } from "./hook-message.types.js";
+import type {
+  PluginHookPausedMessageContext,
+  PluginHookPausedMessageEvent,
+} from "./hook-paused-message.types.js";
 import type { PluginHookReplyDispatchEvent } from "./hook-reply-dispatch-event.types.js";
 import type { PluginHookSkillChangedEvent, PluginHookSkillContext } from "./hook-skill.types.js";
 import type {
@@ -61,6 +65,7 @@ import type { SkillInstallSpecMetadata } from "./install-security-scan.types.js"
 import type { PluginHookSessionContext } from "./session-end-transcript.js";
 
 export type { PluginHookReplyDispatchEvent } from "./hook-reply-dispatch-event.types.js";
+export type * from "./hook-paused-message.types.js";
 export type * from "./hook-staff-message.types.js";
 
 export type {
@@ -123,6 +128,7 @@ const PLUGIN_HOOK_NAMES = [
   "inbound_claim",
   "channel_pairing_requested",
   "staff_message",
+  "paused_message",
   "message_received",
   "message_sending",
   "reply_payload_sending",
@@ -869,6 +875,7 @@ export type PluginHookHandlerMap = {
     PluginHookStaffMessageContext,
     PluginHookStaffMessageResult
   >;
+  paused_message: AsyncPluginHook<PluginHookPausedMessageEvent, PluginHookPausedMessageContext>;
   before_dispatch: AsyncPluginHook<
     PluginHookBeforeDispatchEvent,
     PluginHookBeforeDispatchContext,

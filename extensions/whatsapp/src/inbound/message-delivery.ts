@@ -45,6 +45,7 @@ import {
   type WhatsAppNormalizedInboundMessage,
 } from "./message-normalization.js";
 import { addWhatsAppOutboundMentionsToContent } from "./outbound-mentions.js";
+import { handOverPausedMessage } from "./paused-message.js";
 import { normalizeWhatsAppSendResult } from "./send-result.js";
 import type { WhatsAppAttachedSocketSession } from "./socket-session.js";
 import type { WebInboundCallbackMessage } from "./types.js";
@@ -446,6 +447,17 @@ export function createWhatsAppMessageDeliveryCoordinator(options: WhatsAppMessag
     if (!inbound) {
       return "completed";
     }
+    if (inbound.kind === "paused") {
+      handOverPausedMessage({
+        accountId: options.accountId,
+        message: msg.message ?? undefined,
+        paused: inbound,
+        skipStaleAppend: context.skipStaleAppend === true,
+        logWarning: (message) =>
+          inboundLogger.warn({ message }, "whatsapp paused message handover"),
+      });
+      return "completed";
+    }
     if (
       await maybeResolveWhatsAppQuestionReaction({
         cfg: options.loadConfig?.() ?? options.cfg,
@@ -580,9 +592,9 @@ export function createWhatsAppMessageDeliveryCoordinator(options: WhatsAppMessag
       }
       if (result.kind === "durable" && result.queueResult.kind === "completed") {
         finishPreparation(undefined);
-        const inbound = await normalizeInboundMessage(msg, receivedAt);
-        if (inbound) {
-          await maybeMarkNonSelfChatReadReceipt(inbound, buildReadReceiptTarget(inbound));
+        const redelivered = await normalizeInboundMessage(msg, receivedAt);
+        if (redelivered?.kind === "admitted") {
+          await maybeMarkNonSelfChatReadReceipt(redelivered, buildReadReceiptTarget(redelivered));
         }
       } else if (result.kind === "durable" && result.queueResult.kind === "accepted") {
         if (skipRecentOutboundEcho) {

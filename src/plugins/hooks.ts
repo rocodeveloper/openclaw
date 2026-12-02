@@ -86,6 +86,7 @@ export type { VoidHookRunOptions } from "./hook-runner-types.js";
 const DEFAULT_VOID_HOOK_TIMEOUT_MS_BY_HOOK: Partial<Record<PluginHookName, number>> = {
   agent_end: 30_000,
   channel_pairing_requested: 2_000,
+  paused_message: 5_000,
   // Compaction hooks run on the serialized notification queue. Allow memory
   // flushes the agent_end budget, then fail open so later notifications proceed.
   before_compaction: 30_000,
@@ -1130,6 +1131,7 @@ export function createHookRunner(
     runInboundClaimForPluginOutcome,
     runChannelPairingRequested: bindVoidHook("channel_pairing_requested"),
     runStaffMessage,
+    runPausedMessage: bindVoidHook("paused_message"),
     runMessageReceived: bindVoidHook("message_received"),
     runBeforeDispatch,
     runReplyDispatch: bindClaimingHook("reply_dispatch"),

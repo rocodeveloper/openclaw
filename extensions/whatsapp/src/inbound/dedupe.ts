@@ -15,6 +15,13 @@ const recentOutboundMessages = createDedupeCache({
   maxSize: RECENT_OUTBOUND_MESSAGE_MAX,
 });
 
+const PAUSED_MESSAGE_HANDOVER_TTL_MS = 24 * 60 * 60_000;
+const PAUSED_MESSAGE_HANDOVER_MAX = 5000;
+const pausedMessageHandovers = createDedupeCache({
+  ttlMs: PAUSED_MESSAGE_HANDOVER_TTL_MS,
+  maxSize: PAUSED_MESSAGE_HANDOVER_MAX,
+});
+
 function buildMessageKey(params: {
   accountId: string;
   remoteJid: string;
@@ -43,6 +50,17 @@ function buildMessageKey(params: {
 
 export function resetWebInboundDedupe(): void {
   recentOutboundMessages.clear();
+  pausedMessageHandovers.clear();
+}
+
+export function claimPausedMessageHandover(params: {
+  accountId: string;
+  conversationId: string;
+  messageId: string;
+}): boolean {
+  return !pausedMessageHandovers.check(
+    `${params.accountId}:${params.conversationId}:${params.messageId}`,
+  );
 }
 
 export function rememberRecentOutboundMessage(params: {

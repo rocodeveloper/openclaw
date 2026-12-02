@@ -18,16 +18,45 @@ import {
   resolveStaffPauseMinutes,
 } from "./staff-pause.js";
 
-type StaffMessage = {
+type ChatMessage = {
   chat: string;
   messageId: string | undefined;
   timestampMs: number | undefined;
   receivedAtMs: number;
 };
 
-export type WhatsAppNormalizedInboundMessage = NonNullable<
-  Awaited<ReturnType<ReturnType<typeof createWhatsAppInboundMessageNormalizer>["normalize"]>>
+type HookRunner = NonNullable<ReturnType<typeof getGlobalHookRunner>>;
+
+export type WhatsAppPausedInboundMessage = {
+  kind: "paused";
+  direction: Parameters<HookRunner["runPausedMessage"]>[0]["direction"];
+  conversationId: string;
+  messageId: string;
+  timestampMs: number;
+};
+
+export type WhatsAppNormalizedInboundMessage = Extract<
+  NonNullable<
+    Awaited<ReturnType<ReturnType<typeof createWhatsAppInboundMessageNormalizer>["normalize"]>>
+  >,
+  { kind: "admitted" }
 >;
+
+function toPausedMessage(
+  direction: WhatsAppPausedInboundMessage["direction"],
+  message: ChatMessage,
+): WhatsAppPausedInboundMessage | null {
+  if (message.messageId === undefined) {
+    return null;
+  }
+  return {
+    kind: "paused",
+    direction,
+    conversationId: message.chat,
+    messageId: message.messageId,
+    timestampMs: message.timestampMs ?? message.receivedAtMs,
+  };
+}
 
 export function createWhatsAppInboundMessageNormalizer(options: {
   cfg: OpenClawConfig;
@@ -63,7 +92,7 @@ export function createWhatsAppInboundMessageNormalizer(options: {
     return true;
   };
 
-  const isClaimedAsOwnSend = async (message: StaffMessage): Promise<boolean> => {
+  const isClaimedAsOwnSend = async (message: ChatMessage): Promise<boolean> => {
     const claim = await getGlobalHookRunner()?.runStaffMessage(
       {
         channel: "whatsapp",
@@ -112,7 +141,9 @@ export function createWhatsAppInboundMessageNormalizer(options: {
     void ownSend.then(untrack, untrack);
   };
 
-  const classifyStaffMessage = async (message: StaffMessage & { cfg: OpenClawConfig }) => {
+  const classifyStaffMessage = async (
+    message: ChatMessage & { cfg: OpenClawConfig },
+  ): Promise<WhatsAppPausedInboundMessage | null> => {
     const pauseMinutes = resolveStaffPauseMinutes({
       cfg: message.cfg,
       accountId: options.accountId,
@@ -125,21 +156,20 @@ export function createWhatsAppInboundMessageNormalizer(options: {
     });
     if (pauseEndsAt === undefined) {
       logStaffPause(message.chat, pauseMinutes, undefined);
-      return;
+      return null;
     }
     const chatKey = { accountId: options.accountId, chat: message.chat };
     const ownSendKey =
       message.messageId === undefined ? undefined : { ...chatKey, messageId: message.messageId };
     if (ownSendKey && isRememberedOwnSend(ownSendKey)) {
       logOwnSend(message.chat);
-      return;
+      return null;
     }
     const messageKey = ownSendKey && `${ownSendKey.chat}:${ownSendKey.messageId}`;
     const shared =
       messageKey === undefined ? undefined : pendingStaffClassificationsByMessage.get(messageKey);
     if (shared) {
-      await shared;
-      return;
+      return (await shared) ? null : toPausedMessage("staff", message);
     }
     const ownSend = isClaimedAsOwnSend(message).then(async (claimed) => {
       if (claimed) {
@@ -157,7 +187,7 @@ export function createWhatsAppInboundMessageNormalizer(options: {
       return claimed;
     });
     trackPendingClassification(message.chat, messageKey, ownSend);
-    await ownSend;
+    return (await ownSend) ? null : toPausedMessage("staff", message);
   };
 
   const resolveGuestPauseEnd = async (
@@ -218,6 +248,12 @@ export function createWhatsAppInboundMessageNormalizer(options: {
       messageTimestampSeconds !== undefined ? messageTimestampSeconds * 1000 : undefined;
     const accessCfg = options.loadConfig?.() ?? options.cfg;
     const isFromMe = Boolean(msg.key?.fromMe);
+    const chatMessage: ChatMessage = {
+      chat: from,
+      messageId: id,
+      timestampMs: messageTimestampMs,
+      receivedAtMs,
+    };
     const access = await checkInboundAccessControl({
       cfg: accessCfg,
       accountId: options.accountId,
@@ -239,13 +275,7 @@ export function createWhatsAppInboundMessageNormalizer(options: {
     });
     if (!access.allowed) {
       if (!group && isFromMe && from !== socketSession.self.e164) {
-        await classifyStaffMessage({
-          cfg: accessCfg,
-          chat: from,
-          messageId: id,
-          timestampMs: messageTimestampMs,
-          receivedAtMs,
-        });
+        return classifyStaffMessage({ ...chatMessage, cfg: accessCfg });
       }
       return null;
     }
@@ -259,11 +289,12 @@ export function createWhatsAppInboundMessageNormalizer(options: {
         options.logInfo(
           `staff pause active: account=${options.accountId} chat=${maskChatForLog(from)} until ${new Date(pauseEndsAt).toISOString()}, skipping agent`,
         );
-        return null;
+        return toPausedMessage("guest", chatMessage);
       }
     }
 
     return {
+      kind: "admitted" as const,
       id,
       remoteJid,
       group,
