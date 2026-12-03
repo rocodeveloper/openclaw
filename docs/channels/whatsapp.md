@@ -589,6 +589,8 @@ openclaw channels status
 
     Quiet accounts can stay connected past the normal message timeout; the watchdog restarts only when WhatsApp Web transport activity stops, the socket closes, or application-level activity stays silent beyond the longer safety window (see Runtime model above).
 
+    Each new socket advertises the WhatsApp Web version that web.whatsapp.com serves (10 second lookup; on failure it uses the Baileys version and logs a warning). If WhatsApp still rejects the client version with status 405, the channel keeps retrying every five minutes after the reconnect attempt budget instead of stopping. A logout (401) or a session conflict (440) still stops the channel.
+
     Fix:
 
     ```bash
