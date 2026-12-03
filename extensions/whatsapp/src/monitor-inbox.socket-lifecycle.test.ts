@@ -100,14 +100,14 @@ describe("web monitor inbox socket lifecycle", () => {
       timeEnforcementEnds: new Date(Date.now() + 60_000),
     });
     try {
-      await expect(listener.assertSendReady!("+1555")).rejects.toMatchObject({
+      await expect(listener.assertSendReady!("+441134960555")).rejects.toMatchObject({
         name: "PlatformMessageNotDispatchedError",
         retryable: true,
         cause: expect.objectContaining({
           message: expect.stringContaining("WhatsApp reachout timelock is active"),
         }),
       });
-      await expect(listener.sendMessage("+1555", "hello")).rejects.not.toBeInstanceOf(
+      await expect(listener.sendMessage("+441134960555", "hello")).rejects.not.toBeInstanceOf(
         PlatformMessageNotDispatchedError,
       );
       expect(sock.sendMessage).not.toHaveBeenCalled();
@@ -440,7 +440,7 @@ describe("web monitor inbox socket lifecycle", () => {
     }
 
     try {
-      const target = scenario.target ?? "+1555";
+      const target = scenario.target ?? "+441134960555";
       if (scenario.preflight) {
         await listener.assertSendReady?.(target);
       }
@@ -645,7 +645,7 @@ describe("web monitor inbox socket lifecycle", () => {
       sock.sendPresenceUpdate.mockClear();
       sock.sendPresenceUpdate.mockImplementationOnce(() => new Promise(() => {}));
 
-      const presencePromise = listener.sendComposingTo("+1555");
+      const presencePromise = listener.sendComposingTo("+441134960555");
       await expectSocketOperationTimeout("sendPresenceUpdate", presencePromise);
       expect(sock.sendPresenceUpdate).toHaveBeenCalledTimes(1);
       expect(vi.getTimerCount()).toBe(0);
