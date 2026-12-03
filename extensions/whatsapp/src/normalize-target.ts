@@ -7,6 +7,7 @@ const WHATSAPP_LEGACY_USER_JID_RE = /^(\d+)@c\.us$/i;
 const WHATSAPP_LID_RE = /^(\d+)@lid$/i;
 const NON_WHATSAPP_PROVIDER_PREFIX_RE = /^[a-z][a-z0-9-]*:/i;
 const WHATSAPP_NEWSLETTER_JID_RE = /^([0-9]+)@newsletter$/i;
+const E164_PHONE_RE = /^\+[1-9]\d{6,14}$/;
 
 function stripWhatsAppTargetPrefixes(value: string): string {
   let candidate = value.trim();
@@ -31,6 +32,15 @@ export function isWhatsAppGroupJid(value: string): boolean {
 export function isWhatsAppNewsletterJid(value: string): boolean {
   const candidate = stripWhatsAppTargetPrefixes(value);
   return WHATSAPP_NEWSLETTER_JID_RE.test(candidate);
+}
+
+export function isWhatsAppE164Phone(value: string): boolean {
+  return E164_PHONE_RE.test(value);
+}
+
+function normalizeWhatsAppPhone(value: string): string | null {
+  const normalized = normalizeE164(value);
+  return isWhatsAppE164Phone(normalized) ? normalized : null;
 }
 
 export function isWhatsAppUserTarget(value: string): boolean {
@@ -58,10 +68,13 @@ export function normalizeWhatsAppTarget(value: string): string | null {
   if (newsletterMatch) {
     return `${newsletterMatch[1]}@newsletter`;
   }
+  const lid = candidate.match(WHATSAPP_LID_RE)?.[1];
+  if (lid) {
+    return `+${lid}`;
+  }
   const phone = extractUserJidPhone(candidate);
   if (phone) {
-    const normalized = normalizeE164(phone);
-    return normalized.length > 1 ? normalized : null;
+    return normalizeWhatsAppPhone(phone);
   }
   if (candidate.includes("@")) {
     return null;
@@ -69,8 +82,7 @@ export function normalizeWhatsAppTarget(value: string): string | null {
   if (NON_WHATSAPP_PROVIDER_PREFIX_RE.test(candidate)) {
     return null;
   }
-  const normalized = normalizeE164(candidate);
-  return normalized.length > 1 ? normalized : null;
+  return normalizeWhatsAppPhone(candidate);
 }
 
 export function normalizeWhatsAppMessagingTarget(raw: string): string | undefined {

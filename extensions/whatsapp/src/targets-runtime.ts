@@ -13,6 +13,7 @@ import {
   sliceMarkdownIR,
 } from "openclaw/plugin-sdk/text-chunking";
 import { CONFIG_DIR, resolveUserPath } from "openclaw/plugin-sdk/text-utility-runtime";
+import { isWhatsAppE164Phone } from "./normalize-target.js";
 
 const WHATSAPP_FORMAT_CAPABILITIES = FormatCapabilityProfile.define({
   mechanism: "markdown",
@@ -63,14 +64,20 @@ export function isSelfChatMode(
   );
 }
 
+function toE164PhoneDigits(number: string): string {
+  const e164 = normalizeE164(number);
+  if (!isWhatsAppE164Phone(e164)) {
+    throw new Error("WhatsApp target is not an E.164 phone number");
+  }
+  return e164.slice(1);
+}
+
 export function toWhatsappJid(number: string): string {
   const withoutPrefix = number.replace(/^whatsapp:/i, "").trim();
   if (withoutPrefix.includes("@")) {
     return withoutPrefix;
   }
-  const e164 = normalizeE164(withoutPrefix);
-  const digits = e164.replace(/\D/g, "");
-  return `${digits}@s.whatsapp.net`;
+  return `${toE164PhoneDigits(withoutPrefix)}@s.whatsapp.net`;
 }
 
 // LID-aware outbound JID resolver. When a forward mapping file
@@ -83,8 +90,7 @@ export function toWhatsappJidWithLid(number: string, opts?: JidToE164Options): s
   if (stripped.includes("@")) {
     return stripped;
   }
-  const e164 = normalizeE164(stripped);
-  const phoneDigits = e164.replace(/\D/g, "");
+  const phoneDigits = toE164PhoneDigits(stripped);
   const lid = readLidForwardMapping({ phoneDigits, opts });
   return lid ? `${lid}@lid` : `${phoneDigits}@s.whatsapp.net`;
 }

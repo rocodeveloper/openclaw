@@ -272,7 +272,7 @@ Scope the opt-in to one account under `channels.whatsapp.accounts.<id>.pluginHoo
     | `open` | Requires `allowFrom` to include `"*"` |
     | `disabled` | Block all DMs |
 
-    `allowFrom` accepts E.164-style numbers (normalized internally). It is a DM sender access-control list only — it does not gate explicit outbound sends to group JIDs or `@newsletter` channel JIDs.
+    `allowFrom` accepts E.164-style numbers (normalized internally); an entry that is not a valid E.164 number (7 to 15 digits, no leading 0) is ignored, and an outbound send to such a phone fails before it reaches WhatsApp. LID targets (`<digits>@lid`) are not checked. `allowFrom` is a DM sender access-control list only — it does not gate explicit outbound sends to group JIDs or `@newsletter` channel JIDs.
 
     Multi-account override: `channels.whatsapp.accounts.<id>.dmPolicy` (and `.allowFrom`) take precedence over channel-level defaults for that account.
 

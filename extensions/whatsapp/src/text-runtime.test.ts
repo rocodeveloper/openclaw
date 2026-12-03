@@ -140,6 +140,13 @@ describe("toWhatsappJid", () => {
     expect(toWhatsappJid("whatsapp:123456789-987654321@g.us")).toBe("123456789-987654321@g.us");
     expect(toWhatsappJid("1555123@s.whatsapp.net")).toBe("1555123@s.whatsapp.net");
   });
+
+  it("refuses a phone that is not E.164 without naming it and keeps a LID JID", () => {
+    expect(() => toWhatsappJid("+0001134960123")).toThrow(
+      /^WhatsApp target is not an E\.164 phone number$/,
+    );
+    expect(toWhatsappJid("12345@lid")).toBe("12345@lid");
+  });
 });
 
 describe("jidToE164", () => {

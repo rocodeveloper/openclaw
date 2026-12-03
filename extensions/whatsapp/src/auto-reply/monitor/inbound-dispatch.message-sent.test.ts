@@ -27,7 +27,7 @@ import {
   createWhatsAppReplyPlan,
 } from "./inbound-dispatch.js";
 
-const sessionKey = "agent:main:whatsapp:direct:+1000";
+const sessionKey = "agent:main:whatsapp:direct:+441134960100";
 
 const recordChannelActivity = vi.hoisted(() => vi.fn());
 
@@ -51,15 +51,15 @@ function createPlan(
     event: { id: "wa-inbound-1" },
     payload: { body: "show me the result" },
     platform: {
-      chatJid: "1000@s.whatsapp.net",
-      recipientJid: "+2000",
-      senderJid: "1000@s.whatsapp.net",
+      chatJid: "441134960100@s.whatsapp.net",
+      recipientJid: "+441134960200",
+      senderJid: "441134960100@s.whatsapp.net",
       ...platform,
     },
     admission: {
       accountId: "default",
-      conversation: { kind: "direct", id: "+1000" },
-      sender: { id: "1000@s.whatsapp.net" },
+      conversation: { kind: "direct", id: "+441134960100" },
+      sender: { id: "441134960100@s.whatsapp.net" },
     },
   });
   const context = {
@@ -67,13 +67,13 @@ function createPlan(
     BodyForAgent: "show me the result",
     RawBody: "show me the result",
     CommandBody: "show me the result",
-    From: "+1000",
-    To: "+2000",
+    From: "+441134960100",
+    To: "+441134960200",
     SessionKey: sessionKey,
     Provider: "whatsapp",
     Surface: "whatsapp",
     OriginatingChannel: "whatsapp",
-    OriginatingTo: "+1000",
+    OriginatingTo: "+441134960100",
     AccountId: "default",
     ChatType: "direct",
     CommandAuthorized: false,
@@ -90,7 +90,7 @@ function createPlan(
     context,
     deliverReply,
     maxMediaBytes: 1024,
-    conversationId: "+1000",
+    conversationId: "+441134960100",
     replyLogger: replyLogger as never,
     replyPipeline: {},
     replyResolver: (async () => undefined) as never,
@@ -317,7 +317,7 @@ describe("WhatsApp canonical message_sent delivery", () => {
         ({
           key: {
             id: messageId,
-            remoteJid: "1000@s.whatsapp.net",
+            remoteJid: "441134960100@s.whatsapp.net",
             fromMe: true,
             participant: "observer@s.whatsapp.net",
           },
@@ -341,7 +341,7 @@ describe("WhatsApp canonical message_sent delivery", () => {
         throw new Error("expected a real WhatsApp video payload");
       }
       return sendApi.sendMessage(
-        "+1000",
+        "+441134960100",
         typeof payload.caption === "string" ? payload.caption : "",
         payload.video,
         typeof payload.mimetype === "string" ? payload.mimetype : "video/mp4",
@@ -377,7 +377,7 @@ describe("WhatsApp canonical message_sent delivery", () => {
           expect.objectContaining({
             channel: "whatsapp",
             messageId,
-            toJid: "1000@s.whatsapp.net",
+            toJid: "441134960100@s.whatsapp.net",
             meta: expect.objectContaining({
               fromMe: true,
               participant: "observer@s.whatsapp.net",
@@ -390,7 +390,7 @@ describe("WhatsApp canonical message_sent delivery", () => {
             platformMessageId: messageId,
             index: 0,
             raw: expect.objectContaining({
-              toJid: "1000@s.whatsapp.net",
+              toJid: "441134960100@s.whatsapp.net",
               meta: expect.objectContaining({
                 fromMe: true,
                 participant: "observer@s.whatsapp.net",
@@ -429,14 +429,14 @@ describe("WhatsApp canonical message_sent delivery", () => {
       .mockResolvedValueOnce({
         key: {
           id: "dispatch-scoped-voice",
-          remoteJid: "1000@s.whatsapp.net",
+          remoteJid: "441134960100@s.whatsapp.net",
           fromMe: true,
         },
       } as WAMessage)
       .mockResolvedValueOnce({
         key: {
           id: "dispatch-scoped-caption",
-          remoteJid: "1000@s.whatsapp.net",
+          remoteJid: "441134960100@s.whatsapp.net",
           fromMe: true,
         },
       } as WAMessage);
@@ -452,14 +452,14 @@ describe("WhatsApp canonical message_sent delivery", () => {
         throw new Error("expected a real WhatsApp voice payload");
       }
       return sendApi.sendMessage(
-        "+1000",
+        "+441134960100",
         "",
         payload.audio,
         typeof payload.mimetype === "string" ? payload.mimetype : "audio/ogg",
       );
     });
     const reply = vi.fn<AdmittedWebInboundMessage["platform"]["reply"]>(async (text) =>
-      sendApi.sendMessage("+1000", text),
+      sendApi.sendMessage("+441134960100", text),
     );
 
     const { deliveryResult, failure, internalHook, pluginHook, replyLogger } =
@@ -490,11 +490,11 @@ describe("WhatsApp canonical message_sent delivery", () => {
         raw: [
           expect.objectContaining({
             messageId: "dispatch-scoped-voice",
-            toJid: "1000@s.whatsapp.net",
+            toJid: "441134960100@s.whatsapp.net",
           }),
           expect.objectContaining({
             messageId: "dispatch-scoped-caption",
-            toJid: "1000@s.whatsapp.net",
+            toJid: "441134960100@s.whatsapp.net",
           }),
         ],
       },
@@ -602,7 +602,7 @@ describe("WhatsApp canonical message_sent delivery", () => {
       defaultAccountId: "default",
     });
     const sendMedia = vi.fn(async () =>
-      sendApi.sendMessage("+1000", "", Buffer.from("voice"), "audio/ogg"),
+      sendApi.sendMessage("+441134960100", "", Buffer.from("voice"), "audio/ogg"),
     );
     const reply = vi.fn<AdmittedWebInboundMessage["platform"]["reply"]>();
 
