@@ -5,12 +5,26 @@ import {
   resetGlobalHookRunner,
   type PluginHookRegistration,
 } from "openclaw/plugin-sdk/channel-test-helpers";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import type { PluginRuntime } from "openclaw/plugin-sdk/core";
+import { createPluginRuntimeStore } from "openclaw/plugin-sdk/runtime-store";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetWebInboundDedupe } from "./dedupe.js";
 import { handOverPausedMessage } from "./paused-message.js";
 
+const whatsAppRuntimeStore = createPluginRuntimeStore<PluginRuntime>({
+  pluginId: "whatsapp",
+  errorMessage: "WhatsApp runtime not initialized",
+});
+
 describe("handOverPausedMessage", () => {
+  beforeEach(() => {
+    whatsAppRuntimeStore.setRuntime({
+      state: { openKeyedStore: () => ({ registerIfAbsent: async () => true }) },
+    } as never);
+  });
+
   afterEach(() => {
+    whatsAppRuntimeStore.clearRuntime();
     resetGlobalHookRunner();
     resetWebInboundDedupe();
     vi.useRealTimers();

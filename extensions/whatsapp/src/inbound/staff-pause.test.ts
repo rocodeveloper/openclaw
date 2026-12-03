@@ -5,6 +5,7 @@ import type { PluginRuntime } from "openclaw/plugin-sdk/core";
 import { createPluginRuntimeStore } from "openclaw/plugin-sdk/runtime-store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WhatsAppConfigSchema } from "../../config-api.js";
+import { claimStoredHandover } from "./message-records.js";
 import {
   describeStaffPause,
   getActiveStaffPauseEnd,
@@ -220,7 +221,7 @@ describe("WhatsApp staff pause when its store is not usable", () => {
     compareAndApply: (
       key: string,
       comparison: string,
-      intent: { value?: unknown },
+      intent: { value?: unknown; ttlMs?: number },
     ) => Promise<{ status: string; current?: { value: unknown; comparison: string } }>;
   };
 
@@ -239,10 +240,15 @@ describe("WhatsApp staff pause when its store is not usable", () => {
   });
   const never = () => new Promise<never>(() => {});
 
-  function useStore(openKeyedStore: (options: unknown) => StoreStub) {
+  function useStore(openKeyedStore: (options: { namespace: string }) => StoreStub) {
     const warn = vi.fn();
     whatsAppRuntimeStore.setRuntime({
-      state: { openKeyedStore },
+      state: {
+        openKeyedStore: (options: { namespace: string }) =>
+          options.namespace === "whatsapp.staff-decisions"
+            ? { entries: async () => [] }
+            : openKeyedStore(options),
+      },
       logging: { getChildLogger: () => ({ warn }) },
     } as never);
     return warn;
@@ -324,6 +330,66 @@ describe("WhatsApp staff pause when its store is not usable", () => {
     await recordStaffPauseEnd({ ...otherChat, pauseEndsAt: now });
 
     expect(storedRows.map((row) => row.value)).toEqual([now + 1]);
+  });
+
+  it.each([
+    { name: "keeps the time the read took off the row lifetime", observedAfterMs: 10 * 60_000 },
+    { name: "writes no row when the pause ended during the read", observedAfterMs: pauseMs },
+  ])("computes the row lifetime right before each write: $name", async (row) => {
+    const writes: Array<{ value: unknown; ttlMs?: number }> = [];
+    useStore(() => ({
+      entries: async () => [],
+      observe: async () => {
+        vi.setSystemTime(now + row.observedAfterMs);
+        return { value: undefined, comparison: "empty" };
+      },
+      compareAndApply: async (_key, _comparison, intent) => {
+        writes.push({ value: intent.value, ttlMs: intent.ttlMs });
+        return { status: "applied" };
+      },
+    }));
+
+    await recordStaffPauseEnd({ ...chat, pauseEndsAt: now + pauseMs });
+
+    expect(writes).toEqual(
+      row.observedAfterMs < pauseMs
+        ? [{ value: now + pauseMs, ttlMs: pauseMs - row.observedAfterMs }]
+        : [],
+    );
+  });
+
+  it("reads the stored pauses once a runtime is set after a read without one", async () => {
+    whatsAppRuntimeStore.clearRuntime();
+    expect(await getActiveStaffPauseEnd({ ...chat, receivedAtMs: now + 1 })).toBe(undefined);
+    useStore(() => ({
+      entries: async () => [{ key: chatKeyOf(chat), value: now + pauseMs }],
+      observe: emptyRow,
+      compareAndApply: writeTo([]),
+    }));
+
+    expect(await getActiveStaffPauseEnd({ ...chat, receivedAtMs: now + 1 })).toBe(now + pauseMs);
+  });
+
+  it("logs one warning when the pause store and the message store both fail", async () => {
+    const warn = vi.fn();
+    whatsAppRuntimeStore.setRuntime({
+      state: {
+        openKeyedStore: () => {
+          throw storeFailure;
+        },
+      },
+      logging: { getChildLogger: () => ({ warn }) },
+    } as never);
+
+    await getActiveStaffPauseEnd({ ...chat, receivedAtMs: now + 1 });
+    await claimStoredHandover({ accountId: chat.accountId, messageId: "guest-1" });
+
+    expect(warn.mock.calls).toEqual([
+      [
+        "WhatsApp persistent staff pause state failed",
+        { name: "PluginStateStoreError", code: "PLUGIN_STATE_READ_FAILED" },
+      ],
+    ]);
   });
 
   it("keeps and uses a later stored pause end when the stored pauses could not be read", async () => {

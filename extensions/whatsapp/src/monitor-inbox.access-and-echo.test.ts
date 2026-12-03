@@ -7,6 +7,7 @@ import {
   createAllowListConfig,
   DEFAULT_MESSAGES_CFG,
   getRecordChannelActivityMock,
+  getSock,
   installWebMonitorInboxUnitTestHooks,
   mockLoadConfig,
   nowSeconds,
@@ -18,6 +19,15 @@ import {
   waitForMessageCalls,
   waitForPairingPromptSent,
 } from "./monitor-inbox.test-harness.js";
+
+const selfPhone = "+441134960123";
+const selfJid = "441134960123@s.whatsapp.net";
+const remotePhone = "+441134960999";
+const remoteJidOfGuest = "441134960999@s.whatsapp.net";
+
+function useSelfPhoneAsAccount() {
+  getSock().user.id = selfJid;
+}
 
 function expectOnlyOutboundChannelActivity(accountId = "default") {
   const recordChannelActivityMock = getRecordChannelActivityMock();
@@ -356,15 +366,16 @@ describe("web monitor inbox", () => {
     mockLoadConfig.mockReturnValue({
       channels: {
         whatsapp: {
-          allowFrom: ["+123", "+999"],
+          allowFrom: [selfPhone, remotePhone],
           selfChatMode: testCase.selfChatMode,
         },
       },
       messages: DEFAULT_MESSAGES_CFG,
     });
+    useSelfPhoneAsAccount();
     const onMessage = vi.fn();
     const { listener, sock } = await startInboxMonitor(onMessage);
-    const remoteJid = testCase.fromMe ? "123@s.whatsapp.net" : "999@s.whatsapp.net";
+    const remoteJid = testCase.fromMe ? selfJid : remoteJidOfGuest;
 
     sock.sendMessage.mockResolvedValueOnce({ key: { id: "out-1" } });
     await listener.sendMessage(remoteJid, "Done.");
@@ -435,17 +446,18 @@ describe("web monitor inbox", () => {
       channels: {
         whatsapp: {
           selfChatMode: true,
-          allowFrom: ["+123"],
+          allowFrom: [selfPhone],
         },
       },
       messages: DEFAULT_MESSAGES_CFG,
     });
 
+    useSelfPhoneAsAccount();
     const onMessage = vi.fn();
     const { listener, sock } = await startInboxMonitor(onMessage);
 
     sock.sendMessage.mockResolvedValueOnce({ key: { id: "bot-dm-echo-1" } });
-    await listener.sendMessage("123@s.whatsapp.net", "self-chat reply");
+    await listener.sendMessage(selfJid, "self-chat reply");
 
     sock.ev.emit("messages.upsert", {
       type: "notify",
@@ -454,7 +466,7 @@ describe("web monitor inbox", () => {
           key: {
             id: "bot-dm-echo-1",
             fromMe: true,
-            remoteJid: "123@s.whatsapp.net",
+            remoteJid: selfJid,
           },
           message: { conversation: "self-chat reply" },
           messageTimestamp: nowSeconds(),
@@ -473,13 +485,13 @@ describe("web monitor inbox", () => {
   it.each([
     {
       name: "device-qualified phone JIDs",
-      outboundJid: "123:7@s.whatsapp.net",
-      echoedJid: "123@s.whatsapp.net",
+      outboundJid: "441134960123:7@s.whatsapp.net",
+      echoedJid: selfJid,
     },
     {
       name: "legacy c.us phone JIDs",
-      outboundJid: "123@c.us",
-      echoedJid: "123@s.whatsapp.net",
+      outboundJid: "441134960123@c.us",
+      echoedJid: selfJid,
     },
     {
       name: "hosted phone JIDs",
@@ -493,14 +505,14 @@ describe("web monitor inbox", () => {
     },
     {
       name: "phone aliases carried alongside direct LID echoes",
-      outboundJid: "123@s.whatsapp.net",
+      outboundJid: selfJid,
       echoedJid: "777@lid",
-      echoedAlternateJid: "123:8@s.whatsapp.net",
+      echoedAlternateJid: "441134960123:8@s.whatsapp.net",
     },
     {
       name: "LID aliases carried alongside direct phone echoes",
       outboundJid: "777@lid",
-      echoedJid: "123@s.whatsapp.net",
+      echoedJid: selfJid,
       echoedAlternateJid: "777:3@lid",
     },
   ])(
@@ -510,16 +522,17 @@ describe("web monitor inbox", () => {
         channels: {
           whatsapp: {
             selfChatMode: true,
-            allowFrom: ["+123"],
+            allowFrom: [selfPhone],
           },
         },
         messages: DEFAULT_MESSAGES_CFG,
       });
 
+      useSelfPhoneAsAccount();
       const onMessage = vi.fn();
       const { listener, sock } = await startInboxMonitor(onMessage);
       sock.signalRepository.lidMapping.getPNForLID.mockImplementation(async (jid: string) =>
-        jid.startsWith("777@") ? "123@s.whatsapp.net" : null,
+        jid.startsWith("777@") ? selfJid : null,
       );
       const messageId = `bot-provider-echo-${outboundJid}`;
       sock.sendMessage.mockResolvedValueOnce({ key: { id: messageId } });
@@ -535,7 +548,7 @@ describe("web monitor inbox", () => {
         message: { conversation: "gateway self echo" },
         messageTimestamp: nowSeconds(),
       };
-      cleanMessage(echoedMessage, "123@s.whatsapp.net", "777@lid");
+      cleanMessage(echoedMessage, selfJid, "777@lid");
 
       sock.ev.emit("messages.upsert", {
         type: "notify",

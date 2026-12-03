@@ -598,7 +598,7 @@ export function createWhatsAppMessageDeliveryCoordinator(options: WhatsAppMessag
         finishPreparation(undefined);
         const redelivered = isOutboundDirectMessage(msg)
           ? null
-          : await normalizeInboundMessage(msg, receivedAt);
+          : await normalizeInboundMessage(msg, receivedAt).catch(() => null);
         if (redelivered?.kind === "admitted") {
           await maybeMarkNonSelfChatReadReceipt(redelivered, buildReadReceiptTarget(redelivered));
         }

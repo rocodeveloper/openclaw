@@ -30,7 +30,6 @@ import { renderQrTerminal } from "./qr-terminal.js";
 import { formatError, getStatusCode } from "./session-errors.js";
 import {
   createBaileysSignalRepository,
-  fetchLatestBaileysVersion,
   fetchLatestWaWebVersion,
   makeCacheableSignalKeyStore,
   makeWASocket,
@@ -401,15 +400,13 @@ async function resolveWaWebVersion(logger: ReturnType<typeof getChildLogger>): P
   const live = await fetchLatestWaWebVersion({
     signal: AbortSignal.timeout(LIVE_WA_WEB_VERSION_TIMEOUT_MS),
   });
-  if (live.isLatest) {
-    return live.version;
+  if (!live.isLatest) {
+    logger.warn(
+      { error: formatError(live.error), version: live.version.join(".") },
+      "Failed to read the live WhatsApp Web version; using the Baileys version",
+    );
   }
-  const { version } = await fetchLatestBaileysVersion();
-  logger.warn(
-    { error: formatError(live.error), version: version.join(".") },
-    "Failed to read the live WhatsApp Web version; using the Baileys version",
-  );
-  return version;
+  return live.version;
 }
 
 function resolveEnvProxyAgent(

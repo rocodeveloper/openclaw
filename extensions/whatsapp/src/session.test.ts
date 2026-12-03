@@ -219,7 +219,7 @@ describe("web session", () => {
     openMock.restore();
   });
 
-  it("advertises the live WhatsApp Web version, else logs the fallback to the Baileys version", async () => {
+  it("advertises the live WhatsApp Web version, else the bundled Baileys version without a second lookup", async () => {
     const logPath = path.join(createTempAuthDir("openclaw-wa-version-log"), "session.log");
     setLoggerOverride({ level: "warn", file: logPath });
     vi.mocked(baileys.fetchLatestBaileysVersion).mockResolvedValue({
@@ -236,11 +236,9 @@ describe("web session", () => {
     const versions = vi.mocked(baileys.makeWASocket).mock.calls.map(([options]) => options.version);
     expect(versions).toEqual([
       [2, 3000, 1056616254],
-      [2, 3000, 1043857760],
+      [2, 3000, 1],
     ]);
-    await vi.waitFor(() =>
-      expect(fsSync.readFileSync(logPath, "utf8")).toContain("2.3000.1043857760"),
-    );
+    await vi.waitFor(() => expect(fsSync.readFileSync(logPath, "utf8")).toContain("2.3000.1"));
   });
 
   it("creates standalone directory sockets without inbound message consumers", async () => {

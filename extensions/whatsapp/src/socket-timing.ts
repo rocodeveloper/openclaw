@@ -84,7 +84,6 @@ function runSerializedSocketSendMessage<T>(
   sock: WhatsAppSocketOperationAdapter,
   start: () => BoundedSocketOperation<T>,
 ): Promise<T> {
-  // Adapter instances are short-lived, so key the FIFO by the raw socket.
   let queue = socketSendMessageQueues.get(sock);
   if (!queue) {
     queue = new KeyedAsyncQueue();

@@ -14,6 +14,8 @@ function throwStoreWaitExpired(): never {
   });
 }
 
+let failureReported = false;
+
 export function createBoundedStateAccess(feature: string, warning: string) {
   const warnStoreFailure = createPluginStateErrorReporter(
     getOptionalWhatsAppRuntime,
@@ -22,7 +24,6 @@ export function createBoundedStateAccess(feature: string, warning: string) {
     warning,
     (error) => ({ name: readErrorName(error), code: extractErrorCode(error) }),
   );
-  let failureReported = false;
   return {
     async attempt<T>(operation: () => Promise<T>): Promise<BoundedStateResult<T>> {
       try {
@@ -36,8 +37,9 @@ export function createBoundedStateAccess(feature: string, warning: string) {
         return { settled: false };
       }
     },
-    resetWarning(): void {
-      failureReported = false;
-    },
   };
+}
+
+export function resetStateStoreWarning(): void {
+  failureReported = false;
 }

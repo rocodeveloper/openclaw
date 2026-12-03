@@ -8,6 +8,7 @@ const WHATSAPP_LID_RE = /^(\d+)@lid$/i;
 const NON_WHATSAPP_PROVIDER_PREFIX_RE = /^[a-z][a-z0-9-]*:/i;
 const WHATSAPP_NEWSLETTER_JID_RE = /^([0-9]+)@newsletter$/i;
 const E164_PHONE_RE = /^\+[1-9]\d{6,14}$/;
+const PHONE_INPUT_RE = /^\+?[\d\s().-]+$/;
 
 function stripWhatsAppTargetPrefixes(value: string): string {
   let candidate = value.trim();
@@ -38,8 +39,12 @@ export function isWhatsAppE164Phone(value: string): boolean {
   return E164_PHONE_RE.test(value);
 }
 
-function normalizeWhatsAppPhone(value: string): string | null {
-  const normalized = normalizeE164(value);
+export function parseWhatsAppE164Phone(value: string): string | null {
+  const trimmed = value.trim();
+  if (!PHONE_INPUT_RE.test(trimmed)) {
+    return null;
+  }
+  const normalized = normalizeE164(trimmed);
   return isWhatsAppE164Phone(normalized) ? normalized : null;
 }
 
@@ -70,11 +75,11 @@ export function normalizeWhatsAppTarget(value: string): string | null {
   }
   const lid = candidate.match(WHATSAPP_LID_RE)?.[1];
   if (lid) {
-    return `+${lid}`;
+    return `${lid}@lid`;
   }
   const phone = extractUserJidPhone(candidate);
   if (phone) {
-    return normalizeWhatsAppPhone(phone);
+    return parseWhatsAppE164Phone(phone);
   }
   if (candidate.includes("@")) {
     return null;
@@ -82,7 +87,7 @@ export function normalizeWhatsAppTarget(value: string): string | null {
   if (NON_WHATSAPP_PROVIDER_PREFIX_RE.test(candidate)) {
     return null;
   }
-  return normalizeWhatsAppPhone(candidate);
+  return parseWhatsAppE164Phone(candidate);
 }
 
 export function normalizeWhatsAppMessagingTarget(raw: string): string | undefined {
@@ -106,7 +111,7 @@ export function normalizeWhatsAppAllowFromEntry(entry: string): string | null {
   if (!normalized) {
     return null;
   }
-  return normalized.startsWith("+") ? normalized.slice(1) : normalized;
+  return normalized.replace(/^\+/, "").replace(/@lid$/, "");
 }
 
 export function looksLikeWhatsAppTargetId(raw: string): boolean {

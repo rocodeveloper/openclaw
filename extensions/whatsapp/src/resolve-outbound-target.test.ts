@@ -54,6 +54,21 @@ describe("resolveWhatsAppOutboundTarget", () => {
     });
   });
 
+  it("refuses every target when each allowFrom entry is invalid", () => {
+    expect(
+      resolveWhatsAppOutboundTarget({
+        to: PRIMARY_TARGET,
+        allowFrom: ["invalid", "+0001134960123"],
+        mode: "implicit",
+      }),
+    ).toEqual({
+      ok: false,
+      error: expect.objectContaining({
+        message: `Target "${PRIMARY_TARGET}" is not listed in the configured WhatsApp allowFrom policy.`,
+      }),
+    });
+  });
+
   it("trims the resolved target", () => {
     expect(
       resolveWhatsAppOutboundTarget({

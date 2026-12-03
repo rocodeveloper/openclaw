@@ -13,7 +13,7 @@ import {
   sliceMarkdownIR,
 } from "openclaw/plugin-sdk/text-chunking";
 import { CONFIG_DIR, resolveUserPath } from "openclaw/plugin-sdk/text-utility-runtime";
-import { isWhatsAppE164Phone } from "./normalize-target.js";
+import { isWhatsAppE164Phone, parseWhatsAppE164Phone } from "./normalize-target.js";
 
 const WHATSAPP_FORMAT_CAPABILITIES = FormatCapabilityProfile.define({
   mechanism: "markdown",
@@ -64,18 +64,28 @@ export function isSelfChatMode(
   );
 }
 
+function throwNotE164Phone(): never {
+  throw new Error("WhatsApp target is not an E.164 phone number");
+}
+
 function toE164PhoneDigits(number: string): string {
-  const e164 = normalizeE164(number);
-  if (!isWhatsAppE164Phone(e164)) {
-    throw new Error("WhatsApp target is not an E.164 phone number");
+  return parseWhatsAppE164Phone(number)?.slice(1) ?? throwNotE164Phone();
+}
+
+const PHONE_DOMAIN_JID_RE = /^([^:@]+)(?::\d+)?@(?:s\.whatsapp\.net|c\.us)$/i;
+
+function assertPhoneDomainJid(jid: string): string {
+  const phone = PHONE_DOMAIN_JID_RE.exec(jid)?.[1];
+  if (phone !== undefined && !isWhatsAppE164Phone(`+${phone}`)) {
+    throwNotE164Phone();
   }
-  return e164.slice(1);
+  return jid;
 }
 
 export function toWhatsappJid(number: string): string {
   const withoutPrefix = number.replace(/^whatsapp:/i, "").trim();
   if (withoutPrefix.includes("@")) {
-    return withoutPrefix;
+    return assertPhoneDomainJid(withoutPrefix);
   }
   return `${toE164PhoneDigits(withoutPrefix)}@s.whatsapp.net`;
 }
@@ -88,7 +98,7 @@ export function toWhatsappJid(number: string): string {
 export function toWhatsappJidWithLid(number: string, opts?: JidToE164Options): string {
   const stripped = number.replace(/^whatsapp:/i, "").trim();
   if (stripped.includes("@")) {
-    return stripped;
+    return assertPhoneDomainJid(stripped);
   }
   const phoneDigits = toE164PhoneDigits(stripped);
   const lid = readLidForwardMapping({ phoneDigits, opts });

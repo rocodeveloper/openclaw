@@ -26,7 +26,7 @@ export function resolveWhatsAppOutboundTarget(params: {
     .filter((entry) => entry !== "*")
     .map((entry) => normalizeWhatsAppTarget(entry))
     .filter((entry): entry is string => Boolean(entry));
-  if (hasWildcard || allowList.length === 0 || allowList.includes(normalizedTo)) {
+  if (hasWildcard || allowListRaw.length === 0 || allowList.includes(normalizedTo)) {
     return { ok: true, to: normalizedTo };
   }
   return {

@@ -11,8 +11,12 @@ function openStaffPauseStore() {
   return getOptionalWhatsAppRuntime()?.state.openKeyedStore<number>(STAFF_PAUSE_STORE_OPTIONS);
 }
 
-export async function readStoredStaffPauses(): Promise<ReadonlyMap<string, number>> {
-  const rows = (await openStaffPauseStore()?.entries()) ?? [];
+export async function readStoredStaffPauses(): Promise<ReadonlyMap<string, number> | undefined> {
+  const store = openStaffPauseStore();
+  if (!store) {
+    return undefined;
+  }
+  const rows = await store.entries();
   return new Map(
     rows.filter((row) => Number.isFinite(row.value)).map((row) => [row.key, row.value]),
   );
@@ -25,12 +29,15 @@ function throwConditionalWriteMissing(): never {
   });
 }
 
+function remainingPauseMs(pauseEndsAt: number): number {
+  return Math.ceil(pauseEndsAt - Date.now());
+}
+
 export async function storeStaffPauseEnd(params: {
   chatKey: string;
   pauseEndsAt: number;
-  ttlMs: number;
 }): Promise<number | undefined> {
-  const store = params.ttlMs > 0 ? openStaffPauseStore() : undefined;
+  const store = remainingPauseMs(params.pauseEndsAt) > 0 ? openStaffPauseStore() : undefined;
   if (!store) {
     return undefined;
   }
@@ -39,11 +46,15 @@ export async function storeStaffPauseEnd(params: {
   }
   let observed = await store.observe(params.chatKey);
   while (typeof observed.value !== "number" || observed.value < params.pauseEndsAt) {
+    const ttlMs = remainingPauseMs(params.pauseEndsAt);
+    if (ttlMs <= 0) {
+      return undefined;
+    }
     const result = await store.compareAndApply(params.chatKey, observed.comparison, {
       operation: "update",
       action: "set",
       value: params.pauseEndsAt,
-      ttlMs: params.ttlMs,
+      ttlMs,
     });
     if (result.status !== "conflict") {
       return params.pauseEndsAt;
