@@ -515,24 +515,31 @@ describe("staff_message hook before the WhatsApp staff pause", () => {
     const held = createHeldStaffMessageHandler();
     const handler = vi
       .fn()
-      .mockResolvedValueOnce({ ownSend: false })
       .mockImplementationOnce(held.handler)
       .mockResolvedValue({ ownSend: false });
     registerStaffMessageHandler(handler);
     const { onMessage, listener, sock } = await openInboxMonitor();
+    sock.signalRepository.lidMapping.getPNForLID.mockResolvedValue("999@s.whatsapp.net");
 
     try {
       emitFromPhone(sock, "staff-reply-repeated", nowSeconds());
-      await waitForInboundWorkDrained();
-      emitFromPhone(sock, "staff-reply-repeated", nowSeconds());
-      emitFromPhone(sock, "staff-reply-repeated", nowSeconds());
+      sock.ev.emit("messages.upsert", {
+        type: "notify",
+        messages: [
+          {
+            key: { id: "staff-reply-repeated", fromMe: true, remoteJid: "777@lid" },
+            message: { conversation: "your booking is confirmed" },
+            messageTimestamp: nowSeconds(),
+          },
+        ],
+      });
       await held.started;
       emitGuestMessages(sock, "staff-reply-repeated");
       await waitForMessageCalls(onMessage, 1);
       held.release({ ownSend: false });
       await waitForInboundWorkDrained();
 
-      expect(handler).toHaveBeenCalledTimes(2);
+      expect(handler).toHaveBeenCalledTimes(1);
     } finally {
       await listener.close();
     }
@@ -542,7 +549,11 @@ describe("staff_message hook before the WhatsApp staff pause", () => {
 describe("WhatsApp staff pause across a gateway restart", () => {
   installWebMonitorInboxUnitTestHooks();
 
-  const pauseStoreOptions = { namespace: "whatsapp.staff-pauses", maxEntries: 10_000 };
+  const pauseStoreOptions = {
+    namespace: "whatsapp.staff-pauses",
+    maxEntries: 10_000,
+    overflowPolicy: "reject-new" as const,
+  };
   const openPauseStore = vi.fn();
 
   const openStateStore: PluginRuntime["state"]["openKeyedStore"] = (options) => {
@@ -941,6 +952,100 @@ describe("paused_message hook during the WhatsApp staff pause", () => {
       }
 
       expect(events.map((event) => event.messageId)).toEqual(["guest-early", "guest-stale"]);
+    });
+  });
+
+  it("starts no new pause when WhatsApp delivers a completed staff message without a timestamp again after the pause ended", async () => {
+    const startMs = freezeClock();
+    configureStaffPause(30);
+    const events = collectPausedMessages();
+    await withInbox(async ({ onMessage, sock }) => {
+      emitFromPhone(sock, "staff-without-time-again", undefined);
+      await waitForInboundWorkDrained();
+      vi.setSystemTime(startMs + 31 * 60_000);
+      emitFromPhone(sock, "staff-without-time-again", undefined);
+      await waitForInboundWorkDrained();
+      emitGuestMessages(sock, "after-redelivery");
+      await waitForInboundWorkDrained();
+
+      expect(agentSenders(onMessage)).toEqual(["+888", "+999"]);
+      expect(events.map((event) => event.messageId)).toEqual(["staff-without-time-again"]);
+    });
+  });
+
+  it("still marks an own group message as read when WhatsApp delivers it again", async () => {
+    const startMs = freezeClock();
+    configureStaffPause(30);
+    await withInbox(async ({ sock }) => {
+      const ownGroupNote = {
+        id: "own-group-note",
+        message: text("table for the team"),
+        sentAtMs: startMs,
+        fromMe: true,
+        remoteJid: "120363@g.us",
+        participant: "888@s.whatsapp.net",
+      };
+      const readIds: Array<[Array<{ id: string }>]> = sock.readMessages.mock.calls;
+      await emitMessages(sock, [ownGroupNote]);
+      await emitMessages(sock, [ownGroupNote]);
+
+      expect(readIds.flatMap(([keys]) => keys.map((key) => key.id))).toEqual([
+        "own-group-note",
+        "own-group-note",
+      ]);
+    });
+  });
+
+  it("neither hands over nor pauses for the echo of a gateway send that WhatsApp delivers under the LID of the chat", async () => {
+    const startMs = freezeClock();
+    configureStaffPause(30);
+    const events = collectPausedMessages();
+    await withInbox(async ({ listener, onMessage, sock }) => {
+      sock.signalRepository.lidMapping.getPNForLID.mockResolvedValue("999@s.whatsapp.net");
+      sock.sendMessage.mockResolvedValueOnce({ key: { id: "gateway-reply" } });
+      await listener.sendMessage("999@s.whatsapp.net", "your table is ready");
+      await emitMessages(sock, [
+        {
+          id: "gateway-reply",
+          message: text("your table is ready"),
+          sentAtMs: startMs,
+          fromMe: true,
+          remoteJid: "777@lid",
+        },
+      ]);
+      emitGuestMessages(sock, "after-gateway-echo");
+      await waitForInboundWorkDrained();
+
+      expect(events).toEqual([]);
+      expect(agentSenders(onMessage)).toEqual(["+888", "+999"]);
+    });
+  });
+
+  it("does not hand over a guest message again when WhatsApp delivers it under the LID a day later", async () => {
+    const startMs = freezeClock();
+    configureStaffPause(30);
+    const events = collectPausedMessages();
+    await withInbox(async ({ sock }) => {
+      sock.signalRepository.lidMapping.getPNForLID.mockResolvedValue("999@s.whatsapp.net");
+      const guestNote = {
+        id: "guest-late-alias",
+        message: text("see you at 8"),
+        sentAtMs: startMs,
+      };
+      emitFromPhone(sock, "staff-day-one", startMs / 1000);
+      await waitForInboundWorkDrained();
+      await emitMessages(sock, [guestNote]);
+      const nextDayMs = startMs + 25 * 60 * 60_000;
+      vi.setSystemTime(nextDayMs);
+      emitFromPhone(sock, "staff-day-two", nextDayMs / 1000);
+      await waitForInboundWorkDrained();
+      await emitMessages(sock, [{ ...guestNote, remoteJid: "777@lid" }]);
+
+      expect(events.map((event) => event.messageId)).toEqual([
+        "staff-day-one",
+        "guest-late-alias",
+        "staff-day-two",
+      ]);
     });
   });
 

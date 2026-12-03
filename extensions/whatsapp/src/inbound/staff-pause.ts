@@ -12,6 +12,7 @@ const STAFF_PAUSE_STORE_WAIT_MS = 2_000;
 
 const pauseEndsAtByChat = new Map<string, number>();
 const ownSendExpiresAtByMessage = new Map<string, number>();
+let storedPausesLoaded = false;
 let storedPausesLoad: Promise<void> | undefined;
 let storeFailureReported = false;
 
@@ -46,19 +47,22 @@ async function settleWithinStoreWait(operation: () => Promise<void>): Promise<vo
 }
 
 async function mergeStoredPauses(): Promise<void> {
-  try {
-    for (const [chatKey, pauseEndsAt] of await readStoredStaffPauses()) {
-      extendPauseEnd(chatKey, pauseEndsAt);
-    }
-  } catch (error) {
-    storedPausesLoad = undefined;
-    throw error;
+  for (const [chatKey, pauseEndsAt] of await readStoredStaffPauses()) {
+    extendPauseEnd(chatKey, pauseEndsAt);
   }
+  storedPausesLoaded = true;
 }
 
-function loadStaffPauses(): Promise<void> {
-  storedPausesLoad ??= settleWithinStoreWait(mergeStoredPauses);
-  return storedPausesLoad;
+async function loadStaffPauses(): Promise<void> {
+  if (storedPausesLoaded) {
+    return;
+  }
+  if (!storedPausesLoad) {
+    storedPausesLoad = settleWithinStoreWait(mergeStoredPauses).finally(() => {
+      storedPausesLoad = undefined;
+    });
+  }
+  await storedPausesLoad;
 }
 
 function extendPauseEnd(chatKey: string, pauseEndsAt: number): number {
@@ -122,14 +126,15 @@ export async function recordStaffPauseEnd(params: {
   }
   const chatKey = buildChatKey(params);
   const pauseEndsAt = extendPauseEnd(chatKey, params.pauseEndsAt);
-  await settleWithinStoreWait(() =>
-    storeStaffPauseEnd({
+  await settleWithinStoreWait(async () => {
+    const storedPauseEndsAt = await storeStaffPauseEnd({
       chatKey,
       pauseEndsAt,
       ttlMs: Math.ceil(pauseEndsAt + LONGEST_DURABLE_REPLAY_DELAY_MS - now),
-    }),
-  );
-  return pauseEndsAt;
+    });
+    extendPauseEnd(chatKey, storedPauseEndsAt ?? pauseEndsAt);
+  });
+  return extendPauseEnd(chatKey, pauseEndsAt);
 }
 
 export async function getActiveStaffPauseEnd(params: {
@@ -192,6 +197,7 @@ export function maskChatForLog(chat: string): string {
 export function resetStaffPauses(): void {
   pauseEndsAtByChat.clear();
   ownSendExpiresAtByMessage.clear();
+  storedPausesLoaded = false;
   storedPausesLoad = undefined;
   storeFailureReported = false;
 }

@@ -443,12 +443,16 @@ export function createHookRunner(
     pluginId: string;
     error: unknown;
   }): never | void => {
-    const msg = `[hooks] ${params.hookName} handler from ${params.pluginId} failed: ${formatHookErrorForLog(params.error)}`;
+    const carriesConversationContent = params.hookName === "paused_message";
+    const failure = `[hooks] ${params.hookName} handler from ${params.pluginId} failed`;
+    const msg = carriesConversationContent
+      ? failure
+      : `${failure}: ${formatHookErrorForLog(params.error)}`;
     if (shouldCatchHookErrors(params.hookName)) {
       logger?.error(msg);
       return;
     }
-    throw new Error(msg, { cause: params.error });
+    throw new Error(msg, carriesConversationContent ? undefined : { cause: params.error });
   };
 
   const sanitizeHookError = (error: unknown): string => {

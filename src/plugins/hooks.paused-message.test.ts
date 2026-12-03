@@ -48,4 +48,41 @@ describe("paused_message observation", () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(state).toBe("done");
   });
+
+  it.each([
+    { name: "logs", catchErrors: true },
+    { name: "throws", catchErrors: false },
+  ])(
+    "$name a handler failure with the plugin id and without the thrown value",
+    async ({ catchErrors }) => {
+      const logged: string[] = [];
+      const { runner } = createHookRunnerWithRegistry(
+        [
+          {
+            pluginId: "broken",
+            hookName: "paused_message",
+            handler: async () => {
+              throw new Error(`could not store ${event.content} from ${event.conversationId}`);
+            },
+          },
+        ],
+        {
+          catchErrors,
+          logger: { debug: () => {}, warn: () => {}, error: (message) => logged.push(message) },
+        },
+      );
+
+      const failure = await runner.runPausedMessage(event, ctx).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+
+      const reported = catchErrors ? logged : [String(failure), String((failure as Error).cause)];
+      expect(reported).toEqual(
+        catchErrors
+          ? ["[hooks] paused_message handler from broken failed"]
+          : ["Error: [hooks] paused_message handler from broken failed", "undefined"],
+      );
+    },
+  );
 });

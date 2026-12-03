@@ -331,9 +331,13 @@ WhatsApp can deliver the same message again. Deliveries of one `messageId`
 that arrive while the hook runs share one hook call. The channel remembers a
 claimed message by its `messageId` for the pause window and does not ask the
 hook again for it. This memory does not survive a Gateway restart. An active
-staff pause does survive a Gateway restart. WhatsApp requires a message ID for
-inbound delivery. An unclaimed message, or a message redelivered after a
-Gateway restart, can reach the hook again if it is still recent enough.
+staff pause does survive a Gateway restart. The channel stores at most 10,000
+active pauses and never drops an active one for a new one. When the store is
+full, a new pause lasts only until the next Gateway restart, and the channel
+logs one warning. WhatsApp requires a message ID for inbound delivery. An
+unclaimed message, or a message redelivered after a Gateway restart, can reach
+the hook again if it is still recent enough. A completed staff message that
+WhatsApp delivers again does not start a new pause.
 
 ### Paused messages
 
@@ -384,20 +388,24 @@ conversation content that the sender controls.
 The hook is observation-only. The channel does not wait for the handlers, and a
 handler that throws or times out does not change the pause or the delivery of
 later messages. Without a configured timeout, the runner stops waiting for a
-handler after 5 seconds.
+handler after 5 seconds. When a handler throws, the runner logs the hook name
+and the plugin ID only, never the thrown value, because it can hold the message
+text.
 
 Delivery has these limits:
 
 - A message reaches the hook at most one time in normal operation. The channel
-  drops a repeated delivery of the same `messageId`.
+  drops a repeated delivery of the same `messageId`, also under another JID of
+  the same chat, for as long as the durable inbound record keeps it.
 - After a Gateway restart, only the durable inbound record prevents a repeat. It
   keeps completed messages for 7 days, up to 5000 messages.
 - If the Gateway stops after it completes a message and before the handler
   ends, the event is lost. If it stops before it completes the message, the
   event can repeat. Store events by `messageId`.
-- The channel runs 8 handovers at the same time and holds 128 more. It drops a
-  further handover and logs a warning. It also logs a warning when a handover
-  takes more than 10 seconds. These log lines hold no chat and no text.
+- The channel shares one bounded hook queue with the other fire-and-forget
+  hooks of the Gateway. It drops a handover and logs a warning when 8 queued
+  hooks of any kind run and 128 more wait. It also logs a warning when a
+  handover takes more than 10 seconds. These log lines hold no chat and no text.
 - The order of the events is not guaranteed. Sort by `timestampMs`.
 - An own send whose `staff_message` check failed or timed out counts as a staff
   message.

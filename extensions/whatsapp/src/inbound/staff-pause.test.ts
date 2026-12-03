@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { DEFAULT_INGRESS_RETRY_DEAD_LETTER_MIN_AGE_MS } from "openclaw/plugin-sdk/channel-outbound";
 import type { OpenClawConfig } from "openclaw/plugin-sdk/config-contracts";
 import type { PluginRuntime } from "openclaw/plugin-sdk/core";
@@ -25,6 +26,10 @@ const chat = { accountId: "acct-a", chat: "+15550001234" };
 const pauseMinutes = 30;
 const pauseMs = pauseMinutes * 60_000;
 const now = Date.UTC(2026, 9, 5, 12, 0, 0);
+
+function chatKeyOf(params: { accountId: string; chat: string }): string {
+  return createHash("sha256").update(`${params.accountId}\n${params.chat}`).digest("hex");
+}
 
 function parseConfig(whatsapp: unknown): OpenClawConfig {
   return { channels: { whatsapp: WhatsAppConfigSchema.parse(whatsapp) } } as OpenClawConfig;
@@ -208,11 +213,24 @@ describe("WhatsApp staff pause", () => {
 });
 
 describe("WhatsApp staff pause when its store is not usable", () => {
+  type StoredRow = { key: string; value: unknown };
   type StoreStub = {
-    entries: () => Promise<Array<{ key: string; value: unknown }>>;
-    lookup: () => Promise<unknown>;
-    register: (key: string, value: unknown) => Promise<void>;
+    entries: () => Promise<StoredRow[]>;
+    observe: (key: string) => Promise<{ value: unknown; comparison: string }>;
+    compareAndApply: (
+      key: string,
+      comparison: string,
+      intent: { value?: unknown },
+    ) => Promise<{ status: string; current?: { value: unknown; comparison: string } }>;
   };
+
+  const emptyRow = async () => ({ value: undefined, comparison: "empty" });
+  function writeTo(rows: StoredRow[]): StoreStub["compareAndApply"] {
+    return async (key, _comparison, intent) => {
+      rows.push({ key, value: intent.value });
+      return { status: "applied" };
+    };
+  }
 
   const otherChat = { ...chat, chat: "+441134960002" };
   const storeFailure = Object.assign(new Error(`row of ${chat.chat} is broken`), {
@@ -221,7 +239,7 @@ describe("WhatsApp staff pause when its store is not usable", () => {
   });
   const never = () => new Promise<never>(() => {});
 
-  function useStore(openKeyedStore: () => StoreStub) {
+  function useStore(openKeyedStore: (options: unknown) => StoreStub) {
     const warn = vi.fn();
     whatsAppRuntimeStore.setRuntime({
       state: { openKeyedStore },
@@ -254,10 +272,10 @@ describe("WhatsApp staff pause when its store is not usable", () => {
         entries: async () => {
           throw storeFailure;
         },
-        lookup: async () => {
+        observe: async () => {
           throw storeFailure;
         },
-        register: async () => {
+        compareAndApply: async () => {
           throw storeFailure;
         },
       }),
@@ -278,47 +296,125 @@ describe("WhatsApp staff pause when its store is not usable", () => {
     ]);
   });
 
+  it("keeps the pause in memory when the store has no conditional write", async () => {
+    const warn = useStore(
+      () => ({ entries: async () => [], lookup: async () => undefined }) as unknown as StoreStub,
+    );
+
+    const pauseEndsAt = await recordStaffMessage({ ...chat, pauseMinutes, now });
+
+    expect(pauseEndsAt).toBe(now + pauseMs);
+    expect(warn.mock.calls).toEqual([
+      [
+        "WhatsApp persistent staff pause state failed",
+        { name: "PluginStateStoreError", code: "PLUGIN_STATE_UNSUPPORTED" },
+      ],
+    ]);
+  });
+
   it("stores no pause that no durable replay can need any more", async () => {
-    const storedValues: unknown[] = [];
+    const storedRows: StoredRow[] = [];
     useStore(() => ({
       entries: async () => [],
-      lookup: async () => undefined,
-      register: async (_key, value) => {
-        storedValues.push(value);
-      },
+      observe: emptyRow,
+      compareAndApply: writeTo(storedRows),
     }));
     const replayWindowMs = DEFAULT_INGRESS_RETRY_DEAD_LETTER_MIN_AGE_MS;
 
     await recordStaffPauseEnd({ ...chat, pauseEndsAt: now - replayWindowMs + 1 });
     await recordStaffPauseEnd({ ...otherChat, pauseEndsAt: now - replayWindowMs });
 
-    expect(storedValues).toEqual([now - replayWindowMs + 1]);
+    expect(storedRows.map((row) => row.value)).toEqual([now - replayWindowMs + 1]);
   });
 
-  it("keeps a later stored pause end when the stored pauses could not be read", async () => {
-    const storedValues: unknown[] = [];
+  it("keeps and uses a later stored pause end when the stored pauses could not be read", async () => {
+    const storedRows: StoredRow[] = [];
     useStore(() => ({
       entries: async () => {
         throw storeFailure;
       },
-      lookup: async () => now + pauseMs,
-      register: async (_key, value) => {
-        storedValues.push(value);
+      observe: async () => ({ value: now + pauseMs, comparison: "thirty-minutes" }),
+      compareAndApply: writeTo(storedRows),
+    }));
+
+    const pauseEndsAt = await recordStaffMessage({ ...chat, pauseMinutes: 5, now });
+
+    expect(storedRows).toEqual([]);
+    expect(pauseEndsAt).toBe(now + pauseMs);
+    expect(await getActiveStaffPauseEnd({ ...chat, receivedAtMs: now + 10 * 60_000 })).toBe(
+      now + pauseMs,
+    );
+  });
+
+  it("writes a pause end only over the row it observed and keeps a later end that another write stored first", async () => {
+    const writes: Array<{ comparison: string; value: unknown }> = [];
+    useStore(() => ({
+      entries: async () => [],
+      observe: emptyRow,
+      compareAndApply: async (_key, comparison, intent) => {
+        writes.push({ comparison, value: intent.value });
+        return comparison === "empty"
+          ? { status: "conflict", current: { value: now + pauseMs, comparison: "longer" } }
+          : { status: "applied" };
       },
     }));
 
-    await recordStaffMessage({ ...chat, pauseMinutes: 5, now });
+    const pauseEndsAt = await recordStaffMessage({ ...chat, pauseMinutes: 5, now });
 
-    expect(storedValues).toEqual([]);
+    expect(writes).toEqual([{ comparison: "empty", value: now + 5 * 60_000 }]);
+    expect(pauseEndsAt).toBe(now + pauseMs);
+  });
+
+  it("opens the pause store with a bound that refuses a new row instead of evicting an active pause", async () => {
+    const openKeyedStore = vi.fn((_options: unknown) => ({
+      entries: async () => [],
+      observe: emptyRow,
+      compareAndApply: writeTo([]),
+    }));
+    useStore(openKeyedStore);
+
+    await recordStaffMessage({ ...chat, pauseMinutes, now });
+
+    expect(openKeyedStore.mock.calls[0]).toEqual([
+      { namespace: "whatsapp.staff-pauses", maxEntries: 10_000, overflowPolicy: "reject-new" },
+    ]);
+  });
+
+  it("reads the stored pauses again after a read that did not answer in time, and a late failure of that read does not end the next one", async () => {
+    const reads: Array<{ answer: (rows: StoredRow[]) => void; fail: (error: unknown) => void }> =
+      [];
+    const entries = vi.fn(
+      () =>
+        new Promise<StoredRow[]>((resolve, reject) => {
+          reads.push({ answer: resolve, fail: reject });
+        }),
+    );
+    useStore(() => ({ entries, observe: emptyRow, compareAndApply: writeTo([]) }));
+    const pausedRow = { value: now + pauseMs };
+
+    const firstRead = getActiveStaffPauseEnd({ ...chat, receivedAtMs: now + 1 });
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(await firstRead).toBe(undefined);
+    const secondRead = getActiveStaffPauseEnd({ ...chat, receivedAtMs: now + 1 });
+    await vi.advanceTimersByTimeAsync(0);
+    reads[0]?.fail(storeFailure);
+    await vi.advanceTimersByTimeAsync(0);
+    const readDuringSecondLoad = getActiveStaffPauseEnd({ ...chat, receivedAtMs: now + 1 });
+    reads[1]?.answer([{ ...pausedRow, key: chatKeyOf(chat) }]);
+
+    expect(await secondRead).toBe(now + pauseMs);
+    expect(await readDuringSecondLoad).toBe(now + pauseMs);
+    expect(entries).toHaveBeenCalledTimes(2);
   });
 
   it("waits at most 2000 ms for a read and for a write that never answer", async () => {
-    const warn = useStore(() => ({ entries: never, lookup: never, register: never }));
+    const warn = useStore(() => ({ entries: never, observe: never, compareAndApply: never }));
     const recorded = recordStaffMessage({ ...chat, pauseMinutes, now });
 
     await vi.advanceTimersByTimeAsync(2_000);
-    const pauseEndDuringWrite = await getActiveStaffPauseEnd({ ...chat, receivedAtMs: now + 1 });
+    const readDuringWrite = getActiveStaffPauseEnd({ ...chat, receivedAtMs: now + 1 });
     await vi.advanceTimersByTimeAsync(2_000);
+    const pauseEndDuringWrite = await readDuringWrite;
 
     expect(pauseEndDuringWrite).toBe(now + pauseMs);
     expect(await recorded).toBe(now + pauseMs);
@@ -328,25 +424,29 @@ describe("WhatsApp staff pause when its store is not usable", () => {
   });
 
   it("restores the pauses of a read that answers after the wait, without rows that hold no pause end", async () => {
-    const storedRows: Array<{ key: string; value: unknown }> = [];
+    const storedRows: StoredRow[] = [];
     useStore(() => ({
       entries: async () => [],
-      lookup: async () => undefined,
-      register: async (key, value) => {
-        storedRows.push({ key, value: storedRows.length === 0 ? String(value) : value });
+      observe: emptyRow,
+      compareAndApply: async (key, _comparison, intent) => {
+        storedRows.push({
+          key,
+          value: storedRows.length === 0 ? String(intent.value) : intent.value,
+        });
+        return { status: "applied" };
       },
     }));
     await recordStaffMessage({ ...otherChat, pauseMinutes, now });
     await recordStaffMessage({ ...chat, pauseMinutes, now });
     resetStaffPauses();
-    let answerRead: (rows: Array<{ key: string; value: unknown }>) => void = () => {};
+    let answerRead: (rows: StoredRow[]) => void = () => {};
     useStore(() => ({
       entries: () =>
         new Promise((resolve) => {
           answerRead = resolve;
         }),
-      lookup: async () => undefined,
-      register: async () => {},
+      observe: emptyRow,
+      compareAndApply: writeTo([]),
     }));
 
     const readDuringWait = getActiveStaffPauseEnd({ ...chat, receivedAtMs: now + 1 });

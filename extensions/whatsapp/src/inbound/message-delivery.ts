@@ -107,6 +107,10 @@ type WhatsAppMessageDeliveryOptions = {
   durableInboundQueue?: WhatsAppDurableInboundQueue;
 };
 
+function isOutboundDirectMessage(msg: WAMessage): boolean {
+  return msg.key?.fromMe === true && !msg.key.remoteJid?.endsWith("@g.us");
+}
+
 export function createWhatsAppMessageDeliveryCoordinator(options: WhatsAppMessageDeliveryOptions) {
   const inboundLogger = getChildLogger({ module: "web-inbound" });
   const inboundConsoleLog = createSubsystemLogger("gateway/channels/whatsapp").child("inbound");
@@ -592,7 +596,9 @@ export function createWhatsAppMessageDeliveryCoordinator(options: WhatsAppMessag
       }
       if (result.kind === "durable" && result.queueResult.kind === "completed") {
         finishPreparation(undefined);
-        const redelivered = await normalizeInboundMessage(msg, receivedAt);
+        const redelivered = isOutboundDirectMessage(msg)
+          ? null
+          : await normalizeInboundMessage(msg, receivedAt);
         if (redelivered?.kind === "admitted") {
           await maybeMarkNonSelfChatReadReceipt(redelivered, buildReadReceiptTarget(redelivered));
         }

@@ -92,6 +92,21 @@ export function createWhatsAppInboundMessageNormalizer(options: {
     return true;
   };
 
+  const isEchoUnderEquivalentDirectChatJid = async (msg: WAMessage, remoteJid: string) => {
+    const messageId = msg.key?.id;
+    if (!msg.key?.fromMe || !messageId) {
+      return false;
+    }
+    const equivalentJids = await socketSession.resolveReactionTargetJids(remoteJid);
+    const echo = equivalentJids.some((jid) =>
+      isRecentOutboundMessage({ accountId: options.accountId, remoteJid: jid, messageId }),
+    );
+    if (echo) {
+      options.logVerbose(`Skipping recent outbound WhatsApp echo ${messageId} for ${remoteJid}`);
+    }
+    return echo;
+  };
+
   const isClaimedAsOwnSend = async (message: ChatMessage): Promise<boolean> => {
     const claim = await getGlobalHookRunner()?.runStaffMessage(
       {
@@ -222,6 +237,9 @@ export function createWhatsAppInboundMessageNormalizer(options: {
     // Receipts, presence, and protocol messages share the upsert stream. Gate
     // access control on actual user content to avoid unsolicited pairing replies.
     if (!hasInboundUserContent(msg.message ?? undefined)) {
+      return null;
+    }
+    if (!group && (await isEchoUnderEquivalentDirectChatJid(msg, remoteJid))) {
       return null;
     }
 
