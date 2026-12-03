@@ -4,6 +4,7 @@ import { getGlobalHookRunner } from "openclaw/plugin-sdk/plugin-runtime";
 import { claimPausedMessageHandover } from "./dedupe.js";
 import { extractInboundContent, projectWhatsAppInboundMessage } from "./extract.js";
 import type { WhatsAppPausedInboundMessage } from "./message-normalization.js";
+import { claimStoredHandover } from "./message-records.js";
 
 const HANDOVER_LIMITS = { maxConcurrency: 8, maxQueue: 128, timeoutMs: 10_000 };
 
@@ -15,13 +16,13 @@ function resolvePausedMessageContent(message: proto.IMessage | undefined) {
   return mediaKind ? { mediaKind } : undefined;
 }
 
-export function handOverPausedMessage(params: {
+export async function handOverPausedMessage(params: {
   accountId: string;
   message: proto.IMessage | undefined;
   paused: WhatsAppPausedInboundMessage;
   skipStaleAppend: boolean;
   logWarning: (message: string) => void;
-}): void {
+}): Promise<void> {
   const { accountId } = params;
   const { direction, conversationId, messageId, timestampMs } = params.paused;
   if (direction === "guest" && params.skipStaleAppend) {
@@ -32,7 +33,10 @@ export function handOverPausedMessage(params: {
     return;
   }
   const content = resolvePausedMessageContent(params.message);
-  if (!content || !claimPausedMessageHandover({ accountId, conversationId, messageId })) {
+  if (!content || !claimPausedMessageHandover({ accountId, messageId })) {
+    return;
+  }
+  if (!(await claimStoredHandover({ accountId, messageId }))) {
     return;
   }
   fireAndForgetBoundedHook(

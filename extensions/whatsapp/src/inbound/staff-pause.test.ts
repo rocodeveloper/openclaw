@@ -312,19 +312,18 @@ describe("WhatsApp staff pause when its store is not usable", () => {
     ]);
   });
 
-  it("stores no pause that no durable replay can need any more", async () => {
+  it("stores no pause that has ended", async () => {
     const storedRows: StoredRow[] = [];
     useStore(() => ({
       entries: async () => [],
       observe: emptyRow,
       compareAndApply: writeTo(storedRows),
     }));
-    const replayWindowMs = DEFAULT_INGRESS_RETRY_DEAD_LETTER_MIN_AGE_MS;
 
-    await recordStaffPauseEnd({ ...chat, pauseEndsAt: now - replayWindowMs + 1 });
-    await recordStaffPauseEnd({ ...otherChat, pauseEndsAt: now - replayWindowMs });
+    await recordStaffPauseEnd({ ...chat, pauseEndsAt: now + 1 });
+    await recordStaffPauseEnd({ ...otherChat, pauseEndsAt: now });
 
-    expect(storedRows.map((row) => row.value)).toEqual([now - replayWindowMs + 1]);
+    expect(storedRows.map((row) => row.value)).toEqual([now + 1]);
   });
 
   it("keeps and uses a later stored pause end when the stored pauses could not be read", async () => {
@@ -346,7 +345,23 @@ describe("WhatsApp staff pause when its store is not usable", () => {
     );
   });
 
-  it("writes a pause end only over the row it observed and keeps a later end that another write stored first", async () => {
+  it.each([
+    {
+      name: "keeps a later end that another write stored first",
+      pauseMinutes: 5,
+      otherWriteEnd: now + pauseMs,
+      writes: [{ comparison: "empty", value: now + 5 * 60_000 }],
+    },
+    {
+      name: "writes again over an earlier end that another write stored first",
+      pauseMinutes: 30,
+      otherWriteEnd: now + 5 * 60_000,
+      writes: [
+        { comparison: "empty", value: now + pauseMs },
+        { comparison: "other-write", value: now + pauseMs },
+      ],
+    },
+  ])("writes a pause end only over the row it observed and $name", async (row) => {
     const writes: Array<{ comparison: string; value: unknown }> = [];
     useStore(() => ({
       entries: async () => [],
@@ -354,30 +369,15 @@ describe("WhatsApp staff pause when its store is not usable", () => {
       compareAndApply: async (_key, comparison, intent) => {
         writes.push({ comparison, value: intent.value });
         return comparison === "empty"
-          ? { status: "conflict", current: { value: now + pauseMs, comparison: "longer" } }
+          ? { status: "conflict", current: { value: row.otherWriteEnd, comparison: "other-write" } }
           : { status: "applied" };
       },
     }));
 
-    const pauseEndsAt = await recordStaffMessage({ ...chat, pauseMinutes: 5, now });
+    const pauseEndsAt = await recordStaffMessage({ ...chat, pauseMinutes: row.pauseMinutes, now });
 
-    expect(writes).toEqual([{ comparison: "empty", value: now + 5 * 60_000 }]);
+    expect(writes).toEqual(row.writes);
     expect(pauseEndsAt).toBe(now + pauseMs);
-  });
-
-  it("opens the pause store with a bound that refuses a new row instead of evicting an active pause", async () => {
-    const openKeyedStore = vi.fn((_options: unknown) => ({
-      entries: async () => [],
-      observe: emptyRow,
-      compareAndApply: writeTo([]),
-    }));
-    useStore(openKeyedStore);
-
-    await recordStaffMessage({ ...chat, pauseMinutes, now });
-
-    expect(openKeyedStore.mock.calls[0]).toEqual([
-      { namespace: "whatsapp.staff-pauses", maxEntries: 10_000, overflowPolicy: "reject-new" },
-    ]);
   });
 
   it("reads the stored pauses again after a read that did not answer in time, and a late failure of that read does not end the next one", async () => {

@@ -1,49 +1,22 @@
 import { createHash } from "node:crypto";
 import { DEFAULT_INGRESS_RETRY_DEAD_LETTER_MIN_AGE_MS as LONGEST_DURABLE_REPLAY_DELAY_MS } from "openclaw/plugin-sdk/channel-outbound";
 import type { OpenClawConfig } from "openclaw/plugin-sdk/config-contracts";
-import { extractErrorCode, readErrorName } from "openclaw/plugin-sdk/error-runtime";
-import { createPluginStateErrorReporter } from "openclaw/plugin-sdk/plugin-state-runtime";
-import { raceWithTimeout } from "openclaw/plugin-sdk/time-runtime";
 import { resolveMergedWhatsAppAccountConfig } from "../account-config.js";
-import { getOptionalWhatsAppRuntime } from "../runtime.js";
+import { createBoundedStateAccess } from "./bounded-state.js";
 import { readStoredStaffPauses, storeStaffPauseEnd } from "./staff-pause-store.js";
-
-const STAFF_PAUSE_STORE_WAIT_MS = 2_000;
 
 const pauseEndsAtByChat = new Map<string, number>();
 const ownSendExpiresAtByMessage = new Map<string, number>();
 let storedPausesLoaded = false;
 let storedPausesLoad: Promise<void> | undefined;
-let storeFailureReported = false;
 
-const warnStoreFailure = createPluginStateErrorReporter(
-  getOptionalWhatsAppRuntime,
-  "whatsapp",
+const staffPauseState = createBoundedStateAccess(
   "staff-pause-state",
   "WhatsApp persistent staff pause state failed",
-  (error) => ({ name: readErrorName(error), code: extractErrorCode(error) }),
 );
 
-function reportStoreFailureOnce(error: unknown): void {
-  if (!storeFailureReported) {
-    storeFailureReported = true;
-    warnStoreFailure(error);
-  }
-}
-
-function throwStoreWaitExpired(): never {
-  throw Object.assign(new Error("staff pause store did not answer in time"), {
-    name: "TimeoutError",
-    code: "ETIMEDOUT",
-  });
-}
-
 async function settleWithinStoreWait(operation: () => Promise<void>): Promise<void> {
-  try {
-    await raceWithTimeout(operation, STAFF_PAUSE_STORE_WAIT_MS, throwStoreWaitExpired);
-  } catch (error) {
-    reportStoreFailureOnce(error);
-  }
+  await staffPauseState.attempt(operation);
 }
 
 async function mergeStoredPauses(): Promise<void> {
@@ -130,7 +103,7 @@ export async function recordStaffPauseEnd(params: {
     const storedPauseEndsAt = await storeStaffPauseEnd({
       chatKey,
       pauseEndsAt,
-      ttlMs: Math.ceil(pauseEndsAt + LONGEST_DURABLE_REPLAY_DELAY_MS - now),
+      ttlMs: Math.ceil(pauseEndsAt - now),
     });
     extendPauseEnd(chatKey, storedPauseEndsAt ?? pauseEndsAt);
   });
@@ -199,5 +172,5 @@ export function resetStaffPauses(): void {
   ownSendExpiresAtByMessage.clear();
   storedPausesLoaded = false;
   storedPausesLoad = undefined;
-  storeFailureReported = false;
+  staffPauseState.resetWarning();
 }

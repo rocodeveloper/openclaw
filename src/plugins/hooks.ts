@@ -443,7 +443,8 @@ export function createHookRunner(
     pluginId: string;
     error: unknown;
   }): never | void => {
-    const carriesConversationContent = params.hookName === "paused_message";
+    const carriesConversationContent =
+      params.hookName === "paused_message" || params.hookName === "staff_message";
     const failure = `[hooks] ${params.hookName} handler from ${params.pluginId} failed`;
     const msg = carriesConversationContent
       ? failure

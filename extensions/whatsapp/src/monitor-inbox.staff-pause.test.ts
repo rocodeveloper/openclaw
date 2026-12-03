@@ -1,4 +1,3 @@
-import { DEFAULT_INGRESS_RETRY_DEAD_LETTER_MIN_AGE_MS } from "openclaw/plugin-sdk/channel-outbound";
 import {
   addTestHook,
   createEmptyPluginRegistry,
@@ -620,7 +619,7 @@ describe("WhatsApp staff pause across a gateway restart", () => {
     await sendStaffMessage("staff-while-off", startMs);
 
     expect(await sendersAnsweredAt(startMs + 60_000, "while-off")).toEqual(["+888", "+999"]);
-    expect(opensWhileOn).toBeGreaterThan(0);
+    expect(opensWhileOn).toBe(2);
     expect(openPauseStore.mock.calls.length).toBe(opensWhileOn);
   });
 
@@ -640,7 +639,7 @@ describe("WhatsApp staff pause across a gateway restart", () => {
     expect(await sendersAnsweredAt(startMs + 120_000, "read-again")).toEqual(["+888"]);
   });
 
-  it("stores a hashed chat and the pause end, and expires the row when no durable replay can need it", async () => {
+  it("stores a hashed chat and the pause end, and expires the row at the pause end", async () => {
     const startMs = freezeClock();
     configureStaffPause(30);
     await sendStaffMessage("staff-stored", startMs - 10 * 60_000);
@@ -657,7 +656,7 @@ describe("WhatsApp staff pause across a gateway restart", () => {
       {
         key: "49cf7e05dbd79c0330c7842cb14c467fc734f8e6bc33645eb74836e4c9ee5015",
         value: startMs + 20 * 60_000,
-        ttlMs: 20 * 60_000 + DEFAULT_INGRESS_RETRY_DEAD_LETTER_MIN_AGE_MS,
+        ttlMs: 20 * 60_000,
       },
     ]);
   });
@@ -1059,8 +1058,8 @@ describe("paused_message hook during the WhatsApp staff pause", () => {
       const guestReply = { id: "guest-once", message: text("thanks"), sentAtMs: startMs };
       for (const message of [staffReply, guestReply]) {
         await emitMessages(sock, [message]);
-        await emitMessages(sock, [{ ...message, remoteJid: "777@lid" }]);
         resetWebInboundDedupeForTests();
+        await emitMessages(sock, [{ ...message, remoteJid: "777@lid" }]);
         await emitMessages(sock, [message]);
         await emitMessages(sock, [message], "append");
       }

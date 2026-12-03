@@ -33,7 +33,7 @@ describe("handOverPausedMessage", () => {
     initializeGlobalHookRunner(registry);
     const warnings: string[] = [];
     for (let index = 0; index < 8 + 128 + 1; index += 1) {
-      handOverPausedMessage({
+      await handOverPausedMessage({
         accountId: "default",
         message: { conversation: "my private text" },
         paused: {

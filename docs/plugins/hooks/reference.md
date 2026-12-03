@@ -310,14 +310,18 @@ when known. The context carries `channelId`, `accountId`, and `conversationId`.
 Handlers run in priority order. The first handler that answers
 `{ ownSend: true }` decides, and later handlers do not run. A handler that
 answers nothing or `{ ownSend: false }` passes the message to the next handler.
-If a handler throws or times out, the runner logs the failure and tries the
-next handler. The staff pause starts only when no handler claims the message.
+If a handler throws or times out, the runner logs the hook name and the plugin
+ID, never the thrown value, and tries the next handler. The staff pause starts
+only when no handler claims the message.
 
 The runner uses the first timeout that is set: `hooks.timeouts.staff_message`,
 then `hooks.timeoutMs`, then the registration's `timeoutMs`. Without any of
 them, the runner stops waiting for a handler after 5 seconds. Set a short
 `timeoutMs`: while the hook runs, the channel holds the guest messages of the
-same chat that no earlier pause covers.
+same chat that no earlier pause covers. Before the channel knows the chat of a
+staff message, it holds the guest messages of every chat. It waits at most 2
+seconds for the WhatsApp phone and LID lookup, and then treats the message as a
+staff message.
 
 Pause decisions use the receipt time of each message, the time the channel
 received it, and not the time the decision runs. The pause counts from the
@@ -328,16 +332,22 @@ channel decides. A guest message that the channel received after the pause end
 goes to the agent.
 
 WhatsApp can deliver the same message again. Deliveries of one `messageId`
-that arrive while the hook runs share one hook call. The channel remembers a
-claimed message by its `messageId` for the pause window and does not ask the
-hook again for it. This memory does not survive a Gateway restart. An active
-staff pause does survive a Gateway restart. The channel stores at most 10,000
-active pauses and never drops an active one for a new one. When the store is
-full, a new pause lasts only until the next Gateway restart, and the channel
-logs one warning. WhatsApp requires a message ID for inbound delivery. An
-unclaimed message, or a message redelivered after a Gateway restart, can reach
-the hook again if it is still recent enough. A completed staff message that
-WhatsApp delivers again does not start a new pause.
+that arrive while the hook runs share one hook call. The channel stores the
+decision for each staff message of the last 24 hours by its `messageId` for 7
+days: the pause end, or no pause. It also stores the decision for each guest
+message that a pause holds. A redelivery, also under another JID of the chat or
+after a Gateway restart, uses the stored decision. It does not ask the hook
+again, does not use a changed `staffPause.minutes`, and does not start a new
+pause. When the decision store fails, a redelivered message can reach the hook
+again if it is still recent enough. WhatsApp requires a message ID for inbound
+delivery.
+
+An active staff pause survives a Gateway restart with its original end. The
+channel stores at most 10,000 active pauses and never drops an active one for a
+new one. A pause frees its place when it ends. When the store is full or a
+write fails, a new pause lasts only until the next Gateway restart. The channel
+logs at most one store warning per process, with the error name and code only.
+`staffPause.minutes: 0` turns the pause off at once, also for stored decisions.
 
 ### Paused messages
 
@@ -369,7 +379,8 @@ also when the message only extends an active pause and when no `staff_message`
 handler is registered. It does not fire for:
 
 - groups, status, and broadcast messages;
-- messages that the Gateway sent, and claimed own sends;
+- messages that the Gateway sent in the last 24 hours, also after a Gateway
+  restart, and claimed own sends;
 - guest messages that access control refuses;
 - staff messages that are too old to start a pause;
 - old guest messages that WhatsApp appends from the history;
@@ -394,14 +405,14 @@ text.
 
 Delivery has these limits:
 
-- A message reaches the hook at most one time in normal operation. The channel
-  drops a repeated delivery of the same `messageId`, also under another JID of
-  the same chat, for as long as the durable inbound record keeps it.
-- After a Gateway restart, only the durable inbound record prevents a repeat. It
-  keeps completed messages for 7 days, up to 5000 messages.
-- If the Gateway stops after it completes a message and before the handler
-  ends, the event is lost. If it stops before it completes the message, the
-  event can repeat. Store events by `messageId`.
+- A message reaches the hook at most one time per account and `messageId`. The
+  channel stores a handover claim before it calls the handlers and keeps it for
+  7 days, up to 50,000 claims. The claim also holds for a delivery under
+  another JID of the same chat and after a Gateway restart.
+- If the Gateway stops after it stores the claim and before the handler ends,
+  the event is lost. When the claim store fails, the claim lasts only while the
+  Gateway runs, and an event can repeat after a restart. Store events by
+  `messageId`.
 - The channel shares one bounded hook queue with the other fire-and-forget
   hooks of the Gateway. It drops a handover and logs a warning when 8 queued
   hooks of any kind run and 128 more wait. It also logs a warning when a

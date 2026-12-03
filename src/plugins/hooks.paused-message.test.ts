@@ -50,17 +50,19 @@ describe("paused_message observation", () => {
   });
 
   it.each([
-    { name: "logs", catchErrors: true },
-    { name: "throws", catchErrors: false },
-  ])(
-    "$name a handler failure with the plugin id and without the thrown value",
-    async ({ catchErrors }) => {
+    { name: "logs", hookName: "paused_message", catchErrors: true },
+    { name: "throws", hookName: "paused_message", catchErrors: false },
+    { name: "logs", hookName: "staff_message", catchErrors: true },
+    { name: "throws", hookName: "staff_message", catchErrors: false },
+  ] as const)(
+    "$name a $hookName handler failure with the plugin id and without the thrown value",
+    async ({ hookName, catchErrors }) => {
       const logged: string[] = [];
       const { runner } = createHookRunnerWithRegistry(
         [
           {
             pluginId: "broken",
-            hookName: "paused_message",
+            hookName,
             handler: async () => {
               throw new Error(`could not store ${event.content} from ${event.conversationId}`);
             },
@@ -72,7 +74,11 @@ describe("paused_message observation", () => {
         },
       );
 
-      const failure = await runner.runPausedMessage(event, ctx).then(
+      const run =
+        hookName === "paused_message"
+          ? runner.runPausedMessage(event, ctx)
+          : runner.runStaffMessage(event, ctx);
+      const failure = await run.then(
         () => undefined,
         (error: unknown) => error,
       );
@@ -80,8 +86,8 @@ describe("paused_message observation", () => {
       const reported = catchErrors ? logged : [String(failure), String((failure as Error).cause)];
       expect(reported).toEqual(
         catchErrors
-          ? ["[hooks] paused_message handler from broken failed"]
-          : ["Error: [hooks] paused_message handler from broken failed", "undefined"],
+          ? [`[hooks] ${hookName} handler from broken failed`]
+          : [`Error: [hooks] ${hookName} handler from broken failed`, "undefined"],
       );
     },
   );

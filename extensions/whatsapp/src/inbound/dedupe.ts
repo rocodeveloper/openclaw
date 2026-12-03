@@ -54,12 +54,9 @@ export function resetWebInboundDedupe(): void {
 
 export function claimPausedMessageHandover(params: {
   accountId: string;
-  conversationId: string;
   messageId: string;
 }): boolean {
-  return !pausedMessageHandovers.check(
-    `${params.accountId}:${params.conversationId}:${params.messageId}`,
-  );
+  return !pausedMessageHandovers.check(`${params.accountId}:${params.messageId}`);
 }
 
 export function rememberRecentOutboundMessage(params: {

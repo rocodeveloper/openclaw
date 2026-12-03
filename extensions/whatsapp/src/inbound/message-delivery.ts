@@ -452,7 +452,7 @@ export function createWhatsAppMessageDeliveryCoordinator(options: WhatsAppMessag
       return "completed";
     }
     if (inbound.kind === "paused") {
-      handOverPausedMessage({
+      await handOverPausedMessage({
         accountId: options.accountId,
         message: msg.message ?? undefined,
         paused: inbound,

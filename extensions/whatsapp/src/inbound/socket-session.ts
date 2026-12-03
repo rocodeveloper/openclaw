@@ -47,6 +47,7 @@ import {
   closeInboundMonitorSocket,
   type WhatsAppSocketListen,
 } from "./lifecycle.js";
+import { rememberStoredOutboundMessage } from "./message-records.js";
 import { DisconnectReason } from "./runtime-api.js";
 import type { WebListenerCloseReason } from "./types.js";
 
@@ -199,6 +200,7 @@ export async function createWhatsAppAttachedSocketSession(options: SocketSession
       remoteJid,
       messageId,
     });
+    rememberStoredOutboundMessage({ accountId: options.accountId, messageId });
     const message = result?.message;
     rememberBaileysMessage(remoteJid, messageId, message);
     // Baileys derives the participant for fromMe quotes from its own userJid.
