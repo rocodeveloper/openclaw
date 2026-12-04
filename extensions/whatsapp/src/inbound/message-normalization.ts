@@ -503,6 +503,9 @@ export function createWhatsAppInboundMessageNormalizer(options: {
       return normalizeChatMessage(msg, remoteJid, group, receivedAtMs);
     }
     if (!isStaffPauseOn()) {
+      if (msg.key?.id) {
+        unresolvedStaffMessages.delete(msg.key.id);
+      }
       return (await isEchoUnderEquivalentDirectChatJid(msg, remoteJid))
         ? null
         : normalizeChatMessage(msg, remoteJid, group, receivedAtMs);
