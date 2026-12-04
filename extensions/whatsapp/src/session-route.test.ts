@@ -49,14 +49,14 @@ describe("resolveWhatsAppOutboundSessionRoute", () => {
     const route = resolveWhatsAppOutboundSessionRoute({
       cfg: { session: { dmScope: "per-channel-peer" } },
       agentId: "main",
-      target: "277038292303944@lid",
+      target: "100000000303944@lid",
     });
 
     expect(route).toMatchObject({
-      sessionKey: "agent:main:whatsapp:direct:+277038292303944",
-      peer: { kind: "direct", id: "+277038292303944" },
-      from: "+277038292303944",
-      to: "277038292303944@lid",
+      sessionKey: "agent:main:whatsapp:direct:+100000000303944",
+      peer: { kind: "direct", id: "+100000000303944" },
+      from: "+100000000303944",
+      to: "100000000303944@lid",
     });
   });
 

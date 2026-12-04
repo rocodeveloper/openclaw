@@ -233,7 +233,7 @@ describe("WhatsApp staff pause when its store is not usable", () => {
     };
   }
 
-  const otherChat = { ...chat, chat: "+441134960002" };
+  const otherChat = { ...chat, chat: "+12025550002" };
   const storeFailure = Object.assign(new Error(`row of ${chat.chat} is broken`), {
     name: "PluginStateStoreError",
     code: "PLUGIN_STATE_READ_FAILED",

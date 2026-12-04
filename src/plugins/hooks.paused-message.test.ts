@@ -4,13 +4,13 @@ import { createHookRunnerWithRegistry } from "./hooks.test-fixtures.js";
 const event = {
   channel: "whatsapp",
   accountId: "rococode",
-  conversationId: "+441134960001",
+  conversationId: "+12025550001",
   messageId: "guest-1",
   timestampMs: Date.UTC(2026, 11, 1, 18, 21, 51),
   direction: "guest" as const,
   content: "mersi",
 };
-const ctx = { channelId: "whatsapp", accountId: "rococode", conversationId: "+441134960001" };
+const ctx = { channelId: "whatsapp", accountId: "rococode", conversationId: "+12025550001" };
 
 describe("paused_message observation", () => {
   afterEach(() => {

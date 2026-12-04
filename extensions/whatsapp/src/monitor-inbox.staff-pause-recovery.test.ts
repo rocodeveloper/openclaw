@@ -36,7 +36,7 @@ type Inbox = Awaited<ReturnType<typeof openInboxMonitor>>;
 
 const guestJid = "999@s.whatsapp.net";
 const guestLid = "777@lid";
-const replyJid = "441134960999@s.whatsapp.net";
+const replyJid = "12025550999@s.whatsapp.net";
 const PAST_CHAT_LOOKUP_WAIT_MS = 2_300;
 
 function configureStaffPause(minutes: number) {
@@ -766,7 +766,7 @@ describe("WhatsApp staff pause recovery", () => {
         await waitForSettledRows();
         sock.readMessages.mockClear();
         mockLoadConfig.mockImplementation(() => {
-          throw new Error("config of +441134960999 is unreadable");
+          throw new Error("config of +12025550999 is unreadable");
         });
         emitMessage(sock, guestMessage);
         await vi.waitFor(async () => {

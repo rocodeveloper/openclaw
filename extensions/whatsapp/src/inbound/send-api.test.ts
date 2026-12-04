@@ -124,10 +124,10 @@ describe("createWebSendApi", () => {
 
   it("uses sendOptions fileName for outbound documents", async () => {
     const payload = Buffer.from("pdf");
-    await api.sendMessage("+441134960555", "doc", payload, "application/pdf", {
+    await api.sendMessage("+12025550555", "doc", payload, "application/pdf", {
       fileName: "invoice.pdf",
     });
-    expectFirstSendJid("441134960555@s.whatsapp.net");
+    expectFirstSendJid("12025550555@s.whatsapp.net");
     expectSendContentFields(0, {
       document: payload,
       fileName: "invoice.pdf",
@@ -143,8 +143,8 @@ describe("createWebSendApi", () => {
 
   it("falls back to a MIME-aware document filename when fileName is absent", async () => {
     const payload = Buffer.from("pdf");
-    await api.sendMessage("+441134960555", "doc", payload, "application/pdf");
-    expectFirstSendJid("441134960555@s.whatsapp.net");
+    await api.sendMessage("+12025550555", "doc", payload, "application/pdf");
+    expectFirstSendJid("12025550555@s.whatsapp.net");
     expectSendContentFields(0, {
       document: payload,
       fileName: "file.pdf",
@@ -155,7 +155,7 @@ describe("createWebSendApi", () => {
 
   it("keeps the plain default document filename when MIME has no extension mapping", async () => {
     const payload = Buffer.from("unknown");
-    await api.sendMessage("+441134960555", "doc", payload, "application/x-custom");
+    await api.sendMessage("+12025550555", "doc", payload, "application/x-custom");
 
     expectSendContentFields(0, {
       document: payload,
@@ -167,12 +167,12 @@ describe("createWebSendApi", () => {
 
   it("uses MIME-aware filename fallback for forced visual documents", async () => {
     const payload = Buffer.from("img");
-    await api.sendMessage("+441134960555", "promo", payload, "image/png", {
+    await api.sendMessage("+12025550555", "promo", payload, "image/png", {
       asDocument: true,
     });
 
     expect(sendMessage).toHaveBeenCalledWith(
-      "441134960555@s.whatsapp.net",
+      "12025550555@s.whatsapp.net",
       expect.objectContaining({
         document: payload,
         fileName: "file.png",
@@ -184,12 +184,12 @@ describe("createWebSendApi", () => {
 
   it("does not force audio media onto the document branch", async () => {
     const payload = Buffer.from("aud");
-    await api.sendMessage("+441134960555", "voice", payload, "audio/ogg", {
+    await api.sendMessage("+12025550555", "voice", payload, "audio/ogg", {
       asDocument: true,
       fileName: "voice.ogg",
     });
 
-    expect(sendMessage).toHaveBeenCalledWith("441134960555@s.whatsapp.net", {
+    expect(sendMessage).toHaveBeenCalledWith("12025550555@s.whatsapp.net", {
       audio: payload,
       ptt: true,
       mimetype: "audio/ogg",
@@ -197,8 +197,8 @@ describe("createWebSendApi", () => {
   });
 
   it("sends plain text messages", async () => {
-    const res = await api.sendMessage("+441134960555", "hello");
-    expect(sendMessage).toHaveBeenCalledWith("441134960555@s.whatsapp.net", { text: "hello" });
+    const res = await api.sendMessage("+12025550555", "hello");
+    expect(sendMessage).toHaveBeenCalledWith("12025550555@s.whatsapp.net", { text: "hello" });
     expectSendResultFields(res, {
       kind: "text",
       messageId: "msg-1",
@@ -213,12 +213,12 @@ describe("createWebSendApi", () => {
   });
 
   it("sends structured contact messages through the canonical send path", async () => {
-    const res = await api.sendContact("+441134960555", {
+    const res = await api.sendContact("+12025550555", {
       displayName: "QA Contact",
       vcard: "BEGIN:VCARD\nFN:QA Contact\nEND:VCARD",
     });
 
-    expect(sendMessage).toHaveBeenCalledWith("441134960555@s.whatsapp.net", {
+    expect(sendMessage).toHaveBeenCalledWith("12025550555@s.whatsapp.net", {
       contacts: {
         displayName: "QA Contact",
         contacts: [
@@ -242,13 +242,13 @@ describe("createWebSendApi", () => {
   });
 
   it("sends structured location messages through the canonical send path", async () => {
-    const res = await api.sendLocation("+441134960555", {
+    const res = await api.sendLocation("+12025550555", {
       degreesLatitude: 37.7749,
       degreesLongitude: -122.4194,
       name: "QA Location",
     });
 
-    expect(sendMessage).toHaveBeenCalledWith("441134960555@s.whatsapp.net", {
+    expect(sendMessage).toHaveBeenCalledWith("12025550555@s.whatsapp.net", {
       location: {
         address: undefined,
         degreesLatitude: 37.7749,
@@ -265,9 +265,9 @@ describe("createWebSendApi", () => {
 
   it("sends structured sticker messages through the canonical send path", async () => {
     const payload = Buffer.from("webp");
-    const res = await api.sendSticker("+441134960555", payload);
+    const res = await api.sendSticker("+12025550555", payload);
 
-    expect(sendMessage).toHaveBeenCalledWith("441134960555@s.whatsapp.net", {
+    expect(sendMessage).toHaveBeenCalledWith("12025550555@s.whatsapp.net", {
       sticker: payload,
       mimetype: "image/webp",
     });
@@ -341,7 +341,7 @@ describe("createWebSendApi", () => {
       const payload = Buffer.from(kind);
       const media = await prepareWhatsAppOutboundMedia({ buffer: payload, contentType });
 
-      await api.sendMessage("+441134960555", "cap", media.buffer, media.mimetype);
+      await api.sendMessage("+12025550555", "cap", media.buffer, media.mimetype);
 
       expectSendContentFields(0, {
         [kind]: payload,
@@ -357,7 +357,7 @@ describe("createWebSendApi", () => {
     imageOps.getImageMetadata.mockResolvedValueOnce({ width: 640, height: 480 });
     imageOps.resizeToJpeg.mockResolvedValueOnce(thumbnail);
 
-    await api.sendMessage("+441134960555", "cap", payload, "image/png");
+    await api.sendMessage("+12025550555", "cap", payload, "image/png");
 
     expect(imageOps.resizeToJpeg).toHaveBeenCalledWith({
       buffer: payload,
@@ -434,8 +434,8 @@ describe("createWebSendApi", () => {
 
   it("supports audio as push-to-talk voice note", async () => {
     const payload = Buffer.from("aud");
-    await api.sendMessage("+441134960555", "", payload, "audio/ogg", { accountId: "alt" });
-    expectFirstSendJid("441134960555@s.whatsapp.net");
+    await api.sendMessage("+12025550555", "", payload, "audio/ogg", { accountId: "alt" });
+    expectFirstSendJid("12025550555@s.whatsapp.net");
     expectSendContentFields(0, {
       audio: payload,
       ptt: true,
@@ -453,14 +453,14 @@ describe("createWebSendApi", () => {
     sendMessage
       .mockResolvedValueOnce({ key: { id: "voice-1" } })
       .mockResolvedValueOnce({ key: { id: "voice-text-1" } });
-    const res = await api.sendMessage("+441134960555", "voice text", payload, "audio/ogg");
-    expectFirstSendJid("441134960555@s.whatsapp.net");
+    const res = await api.sendMessage("+12025550555", "voice text", payload, "audio/ogg");
+    expectFirstSendJid("12025550555@s.whatsapp.net");
     expectSendContentFields(0, {
       audio: payload,
       ptt: true,
       mimetype: "audio/ogg",
     });
-    expect(sendMessage).toHaveBeenNthCalledWith(2, "441134960555@s.whatsapp.net", {
+    expect(sendMessage).toHaveBeenNthCalledWith(2, "12025550555@s.whatsapp.net", {
       text: "voice text",
     });
     expectSendResultFields(res, {
@@ -482,7 +482,7 @@ describe("createWebSendApi", () => {
       .mockRejectedValueOnce(captionError);
 
     const failure = await api
-      .sendMessage("+441134960555", "voice text", Buffer.from("voice"), "audio/ogg")
+      .sendMessage("+12025550555", "voice text", Buffer.from("voice"), "audio/ogg")
       .catch((caught: unknown) => caught);
 
     expect(sendMessage).toHaveBeenCalledTimes(2);
@@ -512,7 +512,7 @@ describe("createWebSendApi", () => {
     );
 
     const failure = await api
-      .sendMessage("+441134960555", "voice text", Buffer.from("voice"), "audio/ogg")
+      .sendMessage("+12025550555", "voice text", Buffer.from("voice"), "audio/ogg")
       .catch((caught: unknown) => caught);
 
     expect(isChannelPartialDeliveryError(failure)).toBe(true);
@@ -538,7 +538,7 @@ describe("createWebSendApi", () => {
       .mockResolvedValueOnce(undefined);
 
     const failure = await api
-      .sendMessage("+441134960555", "voice text", Buffer.from("voice"), "audio/ogg")
+      .sendMessage("+12025550555", "voice text", Buffer.from("voice"), "audio/ogg")
       .catch((caught: unknown) => caught);
 
     expect(sendMessage).toHaveBeenCalledTimes(2);
@@ -564,7 +564,7 @@ describe("createWebSendApi", () => {
     sendMessage.mockResolvedValueOnce({ key: { id: "voice-accepted-2" } });
 
     const failure = await api
-      .sendMessage("+441134960555", "voice text", Buffer.from("voice"), "audio/ogg")
+      .sendMessage("+12025550555", "voice text", Buffer.from("voice"), "audio/ogg")
       .catch((caught: unknown) => caught);
 
     expect(sendMessage).toHaveBeenCalledOnce();
@@ -581,12 +581,12 @@ describe("createWebSendApi", () => {
     {
       kind: "text",
       send: (sendApi: ReturnType<typeof createWebSendApi>) =>
-        sendApi.sendMessage("+441134960555", "hello"),
+        sendApi.sendMessage("+12025550555", "hello"),
     },
     {
       kind: "poll",
       send: (sendApi: ReturnType<typeof createWebSendApi>) =>
-        sendApi.sendPoll("+441134960555", { question: "Q?", options: ["a", "b"] }),
+        sendApi.sendPoll("+12025550555", { question: "Q?", options: ["a", "b"] }),
     },
   ])("retains the accepted $kind receipt when activity recording fails", async ({ kind, send }) => {
     const activityError = new Error("channel activity bookkeeping disconnected");
@@ -616,7 +616,7 @@ describe("createWebSendApi", () => {
     });
 
     const failure = await api
-      .sendMessage("+441134960555", "voice text", Buffer.from("voice"), "audio/ogg")
+      .sendMessage("+12025550555", "voice text", Buffer.from("voice"), "audio/ogg")
       .catch((caught: unknown) => caught);
 
     expect(sendMessage).toHaveBeenCalledOnce();
@@ -632,8 +632,8 @@ describe("createWebSendApi", () => {
 
   it("supports video media and gifPlayback option", async () => {
     const payload = Buffer.from("vid");
-    await api.sendMessage("+441134960555", "cap", payload, "video/mp4", { gifPlayback: true });
-    expectFirstSendJid("441134960555@s.whatsapp.net");
+    await api.sendMessage("+12025550555", "cap", payload, "video/mp4", { gifPlayback: true });
+    expectFirstSendJid("12025550555@s.whatsapp.net");
     expectSendContentFields(0, {
       video: payload,
       caption: "cap",
@@ -645,19 +645,19 @@ describe("createWebSendApi", () => {
   it("rejects Baileys results that do not expose an accepted message key", async () => {
     sendMessage.mockResolvedValueOnce({ key: {} as { id: string } });
 
-    await expect(api.sendMessage("+441134960555", "hello")).rejects.toBeInstanceOf(
+    await expect(api.sendMessage("+12025550555", "hello")).rejects.toBeInstanceOf(
       PlatformMessageNotDispatchedError,
     );
     expect(recordChannelActivity).not.toHaveBeenCalled();
   });
 
   it("sends polls and records outbound activity", async () => {
-    const res = await api.sendPoll("+441134960555", {
+    const res = await api.sendPoll("+12025550555", {
       question: "Q?",
       options: ["a", "b"],
       maxSelections: 2,
     });
-    expectFirstSendJid("441134960555@s.whatsapp.net");
+    expectFirstSendJid("12025550555@s.whatsapp.net");
     expect(requireSendContent().poll).toEqual({
       name: "Q?",
       values: ["a", "b"],
@@ -672,15 +672,15 @@ describe("createWebSendApi", () => {
   });
 
   it("sends reactions with participant JID normalization", async () => {
-    const res = await api.sendReaction("+441134960555", "msg-2", "👍", false, "+441134960999");
-    expectFirstSendJid("441134960555@s.whatsapp.net");
+    const res = await api.sendReaction("+12025550555", "msg-2", "👍", false, "+12025550999");
+    expectFirstSendJid("12025550555@s.whatsapp.net");
     const react = requireRecord(requireSendContent().react, "reaction content");
     expect(react.text).toBe("👍");
     expectRecordFields(requireRecord(react.key, "reaction key"), {
-      remoteJid: "441134960555@s.whatsapp.net",
+      remoteJid: "12025550555@s.whatsapp.net",
       id: "msg-2",
       fromMe: false,
-      participant: "441134960999@s.whatsapp.net",
+      participant: "12025550999@s.whatsapp.net",
     });
     expectSendResultFields(res, {
       kind: "reaction",
@@ -693,17 +693,17 @@ describe("createWebSendApi", () => {
     {
       kind: "text",
       send: (sendApi: ReturnType<typeof createWebSendApi>) =>
-        sendApi.sendMessage("+441134960555", "hello"),
+        sendApi.sendMessage("+12025550555", "hello"),
     },
     {
       kind: "voice",
       send: (sendApi: ReturnType<typeof createWebSendApi>) =>
-        sendApi.sendMessage("+441134960555", "", Buffer.from("voice"), "audio/ogg"),
+        sendApi.sendMessage("+12025550555", "", Buffer.from("voice"), "audio/ogg"),
     },
     {
       kind: "poll",
       send: (sendApi: ReturnType<typeof createWebSendApi>) =>
-        sendApi.sendPoll("+441134960555", { question: "Q?", options: ["a", "b"] }),
+        sendApi.sendPoll("+12025550555", { question: "Q?", options: ["a", "b"] }),
     },
   ])(
     "rejects an unaccepted Baileys $kind send without recording outbound activity",
@@ -716,12 +716,12 @@ describe("createWebSendApi", () => {
   );
 
   it("keeps direct-chat reactions without a participant key", async () => {
-    await api.sendReaction("+441134960555", "msg-2", "👍", false);
-    expectFirstSendJid("441134960555@s.whatsapp.net");
+    await api.sendReaction("+12025550555", "msg-2", "👍", false);
+    expectFirstSendJid("12025550555@s.whatsapp.net");
     const react = requireRecord(requireSendContent().react, "reaction content");
     expect(react.text).toBe("👍");
     expectRecordFields(requireRecord(react.key, "reaction key"), {
-      remoteJid: "441134960555@s.whatsapp.net",
+      remoteJid: "12025550555@s.whatsapp.net",
       id: "msg-2",
       fromMe: false,
       participant: undefined,
@@ -742,8 +742,8 @@ describe("createWebSendApi", () => {
   });
 
   it("sends composing presence updates to the recipient JID", async () => {
-    await api.sendComposingTo("+441134960555");
-    expect(sendPresenceUpdate).toHaveBeenCalledWith("composing", "441134960555@s.whatsapp.net");
+    await api.sendComposingTo("+12025550555");
+    expect(sendPresenceUpdate).toHaveBeenCalledWith("composing", "12025550555@s.whatsapp.net");
   });
 
   it("does not send composing presence to newsletter JIDs", async () => {
@@ -761,9 +761,9 @@ describe("createWebSendApi", () => {
   it("sends media as document when mediaType is undefined", async () => {
     const mediaBuffer = Buffer.from("test");
 
-    await api.sendMessage("441134960123", "hello", mediaBuffer, undefined);
+    await api.sendMessage("12025550123", "hello", mediaBuffer, undefined);
 
-    expectFirstSendJid("441134960123@s.whatsapp.net");
+    expectFirstSendJid("12025550123@s.whatsapp.net");
     expectSendContentFields(0, {
       document: mediaBuffer,
       mimetype: "application/octet-stream",
@@ -771,7 +771,7 @@ describe("createWebSendApi", () => {
   });
 
   it("preserves the quoted remoteJid provided by the outbound adapter", async () => {
-    await api.sendMessage("+441134960555", "hello", undefined, undefined, {
+    await api.sendMessage("+12025550555", "hello", undefined, undefined, {
       quotedMessageKey: {
         id: "quoted-1",
         remoteJid: "277038292303944@lid",
@@ -781,7 +781,7 @@ describe("createWebSendApi", () => {
       },
     });
 
-    expectFirstSendJid("441134960555@s.whatsapp.net");
+    expectFirstSendJid("12025550555@s.whatsapp.net");
     expect(requireMockArg(sendMessage, 0, 1, "sent message")).toEqual({ text: "hello" });
     const quoted = requireRecord(requireSendOptions().quoted, "quoted message");
     expectRecordFields(requireRecord(quoted.key, "quoted key"), {
@@ -791,20 +791,20 @@ describe("createWebSendApi", () => {
   });
 
   it("aligns a lookup-proven LID quote with the final PN destination", async () => {
-    await api.sendMessage("+441134960555", "hello", undefined, undefined, {
+    await api.sendMessage("+12025550555", "hello", undefined, undefined, {
       quotedMessageKey: {
         id: "quoted-self",
         remoteJid: "277038292303944@lid",
         fromMe: true,
-        lookupTargetJid: "441134960555@s.whatsapp.net",
+        lookupTargetJid: "12025550555@s.whatsapp.net",
         messageText: "quoted body",
       },
     });
 
-    expectFirstSendJid("441134960555@s.whatsapp.net");
+    expectFirstSendJid("12025550555@s.whatsapp.net");
     const quoted = requireRecord(requireSendOptions().quoted, "quoted message");
     expectRecordFields(requireRecord(quoted.key, "quoted key"), {
-      remoteJid: "441134960555@s.whatsapp.net",
+      remoteJid: "12025550555@s.whatsapp.net",
       id: "quoted-self",
       fromMe: true,
     });
