@@ -37,3 +37,12 @@ export function unresolvedStaffMessagesOf(accountId: string): Map<string, number
   unresolvedStaffMessagesByAccount.set(accountId, messages);
   return messages;
 }
+
+export function hasUnresolvedStaffMessage(messages: Map<string, number>, now: number): boolean {
+  for (const [messageId, expiresAt] of messages) {
+    if (expiresAt <= now) {
+      messages.delete(messageId);
+    }
+  }
+  return messages.size > 0;
+}

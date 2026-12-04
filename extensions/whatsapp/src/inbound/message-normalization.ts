@@ -17,6 +17,7 @@ import {
 import { isJidGroup } from "./runtime-api.js";
 import type { WhatsAppAttachedSocketSession } from "./socket-session.js";
 import {
+  hasUnresolvedStaffMessage,
   LID_JID_RE,
   readPhoneJid,
   StaffChatLookupPendingError,
@@ -181,15 +182,6 @@ export function createWhatsAppInboundMessageNormalizer(options: {
     };
   };
 
-  const hasUnresolvedStaffMessage = (now: number): boolean => {
-    for (const [messageId, expiresAt] of unresolvedStaffMessages) {
-      if (expiresAt <= now) {
-        unresolvedStaffMessages.delete(messageId);
-      }
-    }
-    return unresolvedStaffMessages.size > 0;
-  };
-
   const pendingStaffMessagesOf = (chat: string): Promise<void>[] =>
     [...pendingStaffMessages]
       .filter((pending) => pending.chat === undefined || pending.chat === chat)
@@ -308,7 +300,10 @@ export function createWhatsAppInboundMessageNormalizer(options: {
       await Promise.all(pendingOfChat);
     }
     const pauseEndsAt = pendingOfChat.length > 0 ? await readPauseEnd() : undefined;
-    if (pauseEndsAt === undefined && hasUnresolvedStaffMessage(Date.now())) {
+    if (
+      pauseEndsAt === undefined &&
+      hasUnresolvedStaffMessage(unresolvedStaffMessages, Date.now())
+    ) {
       throw new StaffChatLookupPendingError();
     }
     return pauseEndsAt;
