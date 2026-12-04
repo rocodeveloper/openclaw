@@ -72,6 +72,19 @@ export function resolveStaffPauseMinutes(params: {
   return typeof minutes === "number" && Number.isInteger(minutes) && minutes > 0 ? minutes : 0;
 }
 
+export function isStaffPauseEnabled(params: {
+  cfg: OpenClawConfig;
+  loadConfig?: () => OpenClawConfig;
+  accountId: string;
+}): boolean {
+  return (
+    resolveStaffPauseMinutes({
+      cfg: params.loadConfig?.() ?? params.cfg,
+      accountId: params.accountId,
+    }) > 0
+  );
+}
+
 export function resolveStaffPauseEnd(params: {
   pauseMinutes: number;
   sentAtMs?: number;

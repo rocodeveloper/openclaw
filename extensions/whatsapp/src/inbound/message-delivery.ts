@@ -42,14 +42,14 @@ import {
 } from "./message-enrichment.js";
 import {
   createWhatsAppInboundMessageNormalizer,
-  StaffChatLookupPendingError,
   type WhatsAppNormalizedInboundMessage,
 } from "./message-normalization.js";
 import { addWhatsAppOutboundMentionsToContent } from "./outbound-mentions.js";
 import { handOverPausedMessage } from "./paused-message.js";
 import { normalizeWhatsAppSendResult } from "./send-result.js";
 import type { WhatsAppAttachedSocketSession } from "./socket-session.js";
-import { resolveStaffPauseMinutes } from "./staff-pause.js";
+import { StaffChatLookupPendingError } from "./staff-chat-lookup.js";
+import { isStaffPauseEnabled } from "./staff-pause.js";
 import type { WebInboundCallbackMessage } from "./types.js";
 
 const INBOUND_CLOSE_DRAIN_TIMEOUT_MS = 5_000;
@@ -156,11 +156,7 @@ export function createWhatsAppMessageDeliveryCoordinator(options: WhatsAppMessag
   });
   const normalizeInboundMessage = messageNormalizer.normalize;
   const shouldSkipRecentOutboundEcho = messageNormalizer.shouldSkipRecentOutboundEcho;
-  const isStaffPauseOn = () =>
-    resolveStaffPauseMinutes({
-      cfg: options.loadConfig?.() ?? options.cfg,
-      accountId: options.accountId,
-    }) > 0;
+  const isStaffPauseOn = () => isStaffPauseEnabled(options);
 
   const buildReadReceiptTarget = (
     inbound: WhatsAppNormalizedInboundMessage,

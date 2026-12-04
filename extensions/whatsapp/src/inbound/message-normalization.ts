@@ -1,8 +1,6 @@
 import type { AnyMessageContent, WAMessage } from "baileys";
 import type { OpenClawConfig } from "openclaw/plugin-sdk/config-contracts";
 import { getGlobalHookRunner } from "openclaw/plugin-sdk/plugin-runtime";
-import { raceWithTimeout } from "openclaw/plugin-sdk/time-runtime";
-import { isWhatsAppE164Phone } from "../normalize-target.js";
 import { checkInboundAccessControl } from "./access-control.js";
 import { isRecentOutboundMessage } from "./dedupe.js";
 import { hasInboundUserContent } from "./extract.js";
@@ -19,7 +17,15 @@ import {
 import { isJidGroup } from "./runtime-api.js";
 import type { WhatsAppAttachedSocketSession } from "./socket-session.js";
 import {
+  LID_JID_RE,
+  readPhoneJid,
+  StaffChatLookupPendingError,
+  unresolvedStaffMessagesOf,
+  withinChatLookupWait,
+} from "./staff-chat-lookup.js";
+import {
   describeStaffPause,
+  isStaffPauseEnabled,
   getActiveStaffPauseEnd,
   isRememberedOwnSend,
   maskChatForLog,
@@ -41,31 +47,6 @@ type HookRunner = NonNullable<ReturnType<typeof getGlobalHookRunner>>;
 type PendingStaffMessage = { chat: string | undefined; settled: Promise<void> };
 
 type PendingStaffMessageTracker = { identify: (chat: string) => void; settle: () => void };
-
-const CHAT_LOOKUP_WAIT_MS = 2_000;
-const LID_JID_RE = /@(?:lid|hosted\.lid)$/;
-const PHONE_JID_RE = /^(\d+)(?::\d+)?@(?:s\.whatsapp\.net|hosted)$/;
-
-function readPhoneJid(jid: string | null | undefined): string | undefined {
-  if (!jid) {
-    return undefined;
-  }
-  const digits = PHONE_JID_RE.exec(jid)?.[1];
-  return digits !== undefined && isWhatsAppE164Phone(`+${digits}`) ? jid : undefined;
-}
-
-export class StaffChatLookupPendingError extends Error {
-  readonly code = "WHATSAPP_STAFF_CHAT_LOOKUP_PENDING";
-
-  constructor() {
-    super("WhatsApp staff message chat lookup did not answer in time; the message will be retried");
-    this.name = "StaffChatLookupPendingError";
-  }
-}
-
-function withinChatLookupWait<T>(lookup: () => Promise<T>, fallback: T): Promise<T> {
-  return raceWithTimeout(lookup, CHAT_LOOKUP_WAIT_MS, () => fallback);
-}
 
 export type WhatsAppPausedInboundMessage = {
   kind: "paused";
@@ -98,12 +79,6 @@ function toPausedMessage(
   };
 }
 
-const unresolvedStaffMessagesByAccount = new Map<string, Map<string, number>>();
-
-export function resetUnresolvedStaffMessages(): void {
-  unresolvedStaffMessagesByAccount.clear();
-}
-
 export function createWhatsAppInboundMessageNormalizer(options: {
   cfg: OpenClawConfig;
   loadConfig?: () => OpenClawConfig;
@@ -117,14 +92,8 @@ export function createWhatsAppInboundMessageNormalizer(options: {
 }) {
   const { socketSession, groupMetadata } = options;
   const pendingStaffMessages = new Set<PendingStaffMessage>();
-  const unresolvedStaffMessages =
-    unresolvedStaffMessagesByAccount.get(options.accountId) ?? new Map<string, number>();
-  unresolvedStaffMessagesByAccount.set(options.accountId, unresolvedStaffMessages);
-  const isStaffPauseOn = () =>
-    resolveStaffPauseMinutes({
-      cfg: options.loadConfig?.() ?? options.cfg,
-      accountId: options.accountId,
-    }) > 0;
+  const unresolvedStaffMessages = unresolvedStaffMessagesOf(options.accountId);
+  const isStaffPauseOn = () => isStaffPauseEnabled(options);
   const pendingStaffClassificationsByMessage = new Map<string, Promise<boolean>>();
   const shouldSkipRecentOutboundEcho = (msg: WAMessage): boolean => {
     const id = msg.key?.id ?? undefined;

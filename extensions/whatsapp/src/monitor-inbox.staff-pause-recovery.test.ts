@@ -17,7 +17,7 @@ import {
   createWhatsAppDurableInboundMessageId,
   createWhatsAppDurableInboundQueue,
 } from "./inbound/durable-receive.js";
-import { resetUnresolvedStaffMessages } from "./inbound/message-normalization.js";
+import { resetUnresolvedStaffMessages } from "./inbound/staff-chat-lookup.js";
 import {
   buildNotifyMessageUpsert,
   DEFAULT_ACCOUNT_ID,
