@@ -424,6 +424,69 @@ describe("WhatsApp staff pause recovery", () => {
     expect(handedOver).toEqual([]);
   });
 
+  it("delivers a guest message prepared under a pause to the agent when the pause is turned off while a staff message holds its chat", async () => {
+    configureStaffPause(30);
+    const handedOver: string[] = [];
+    const staffClassificationStarted = Promise.withResolvers<void>();
+    const staffClassification = Promise.withResolvers<undefined>();
+    const registry = createEmptyPluginRegistry();
+    addTestHook({
+      registry,
+      pluginId: "booking-identity",
+      hookName: "paused_message",
+      handler: (async (event: { messageId: string }) => {
+        handedOver.push(event.messageId);
+      }) as PluginHookRegistration["handler"],
+    });
+    addTestHook({
+      registry,
+      pluginId: "booking-identity",
+      hookName: "staff_message",
+      handler: (async (event: { messageId?: string }) => {
+        if (event.messageId !== "staff-holding") {
+          return undefined;
+        }
+        staffClassificationStarted.resolve();
+        return staffClassification.promise;
+      }) as PluginHookRegistration["handler"],
+    });
+    initializeGlobalHookRunner(registry);
+    const guestDecisionSettled = Promise.withResolvers<void>();
+    const runtime = getWhatsAppRuntime();
+    const openKeyedStore: PluginRuntime["state"]["openKeyedStore"] = (options) => {
+      const store = runtime.state.openKeyedStore(options);
+      if (options.namespace !== "whatsapp.guest-decisions") {
+        return store;
+      }
+      return {
+        ...store,
+        registerIfAbsent: async (key, value) => {
+          const registered = await store.registerIfAbsent(key, value);
+          guestDecisionSettled.resolve();
+          return registered;
+        },
+      };
+    };
+    setWhatsAppRuntime({ ...runtime, state: { ...runtime.state, openKeyedStore } });
+    await withLiveConfigInbox(async ({ onMessage, sock }) => {
+      emitMessage(sock, chatMessage({ id: "staff-start", sentAtMs: Date.now(), fromMe: true }));
+      await waitForInboundWorkDrained();
+      emitMessage(sock, chatMessage({ id: "staff-holding", sentAtMs: Date.now(), fromMe: true }));
+      await staffClassificationStarted.promise;
+      emitMessage(sock, chatMessage({ id: "guest-prepared", sentAtMs: Date.now() }));
+      await guestDecisionSettled.promise;
+      await new Promise((resolve) => {
+        setImmediate(resolve);
+      });
+      configureStaffPause(0);
+      staffClassification.resolve(undefined);
+      await waitForSettledRows();
+
+      expect(agentSenders(onMessage)).toEqual(["+999"]);
+    });
+    expect(handedOver).toEqual(["staff-start"]);
+  });
+
   it("hands nothing over when the store refuses the handover claim", async () => {
     configureStaffPause(30);
     const handedOver = collectPausedMessages();
