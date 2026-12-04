@@ -8,6 +8,7 @@ const WHATSAPP_LID_RE = /^(\d+)@lid$/i;
 const NON_WHATSAPP_PROVIDER_PREFIX_RE = /^[a-z][a-z0-9-]*:/i;
 const WHATSAPP_NEWSLETTER_JID_RE = /^([0-9]+)@newsletter$/i;
 const E164_PHONE_RE = /^\+[1-9]\d{6,14}$/;
+const CANONICAL_PEER_ID_RE = /^\+\d+$/;
 const PHONE_INPUT_RE = /^\+?[\d\s().-]+$/;
 
 function stripWhatsAppTargetPrefixes(value: string): string {
@@ -65,7 +66,11 @@ export function normalizeWhatsAppTarget(value: string): string | null {
 }
 
 export function normalizeWhatsAppPeerId(value: string): string | null {
-  return normalizeWhatsAppTargetWithLidForm(value, (lid) => `+${lid}`);
+  const candidate = stripWhatsAppTargetPrefixes(value);
+  if (CANONICAL_PEER_ID_RE.test(candidate)) {
+    return candidate;
+  }
+  return normalizeWhatsAppTargetWithLidForm(candidate, (lid) => `+${lid}`);
 }
 
 function normalizeWhatsAppTargetWithLidForm(
