@@ -14,6 +14,7 @@ import {
   sendMessageWhatsApp,
   type OpenClawConfig,
 } from "./channel-react-action.runtime.js";
+import { normalizeWhatsAppTarget } from "./normalize-target.js";
 
 const WHATSAPP_CHANNEL = "whatsapp" as const;
 
@@ -67,7 +68,7 @@ function readWhatsAppActionChatJid(params: WhatsAppMessageActionParams): string 
   ) {
     return undefined;
   }
-  return normalizeWhatsAppPeerId(params.toolContext.currentChannelId) ?? undefined;
+  return normalizeWhatsAppTarget(params.toolContext.currentChannelId) ?? undefined;
 }
 
 function decodeUploadFileMediaPayload(params: {

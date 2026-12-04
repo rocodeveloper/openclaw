@@ -5,18 +5,10 @@ import { handleWhatsAppMessageAction } from "./channel-react-action.js";
 
 const hoisted = vi.hoisted(() => ({
   handleWhatsAppAction: vi.fn(async () => ({ content: [{ type: "text", text: '{"ok":true}' }] })),
-  resolveAuthorizedWhatsAppOutboundTarget: vi.fn(
-    ({
-      chatJid,
-      accountId,
-    }: {
-      chatJid: string;
-      accountId?: string;
-    }): { to: string; accountId: string } => ({
-      to: chatJid,
-      accountId: accountId ?? "default",
-    }),
-  ),
+  resolveAuthorizedWhatsAppOutboundTarget:
+    vi.fn<
+      typeof import("./action-runtime-target-auth.js").resolveAuthorizedWhatsAppOutboundTarget
+    >(),
   resolveWhatsAppAccount: vi.fn(() => ({ accountId: "default", mediaMaxMb: 50 })),
   resolveWhatsAppMediaMaxBytes: vi.fn(() => 50 * 1024 * 1024),
   sendMessageWhatsApp: vi.fn(async () => ({
@@ -28,6 +20,12 @@ const hoisted = vi.hoisted(() => ({
 vi.mock("./channel-react-action.runtime.js", async () => {
   const actualNormalizeTarget =
     await vi.importActual<typeof import("./normalize-target.js")>("./normalize-target.js");
+  const actualTargetAuth = await vi.importActual<typeof import("./action-runtime-target-auth.js")>(
+    "./action-runtime-target-auth.js",
+  );
+  hoisted.resolveAuthorizedWhatsAppOutboundTarget.mockImplementation(
+    actualTargetAuth.resolveAuthorizedWhatsAppOutboundTarget,
+  );
   return {
     handleWhatsAppAction: hoisted.handleWhatsAppAction,
     resolveAuthorizedWhatsAppOutboundTarget: hoisted.resolveAuthorizedWhatsAppOutboundTarget,
@@ -274,6 +272,30 @@ describe("whatsapp react action messageId resolution", () => {
     );
   });
 
+  it("uploads to the LID JID of a LID current chat that allowFrom lists", async () => {
+    const lidCfg = {
+      channels: { whatsapp: { allowFrom: ["277038292303944@lid"] } },
+    } as OpenClawConfig;
+
+    await handleWhatsAppMessageAction({
+      action: "upload-file",
+      params: { filePath: "/tmp/pic.png" },
+      cfg: lidCfg,
+      accountId: "default",
+      toolContext: {
+        currentChannelId: "whatsapp:277038292303944@lid",
+        currentChannelProvider: "whatsapp",
+        currentMessageId: "ctx-msg-42",
+      },
+    });
+
+    expect(hoisted.sendMessageWhatsApp).toHaveBeenCalledWith(
+      "277038292303944@lid",
+      "",
+      expect.objectContaining({ mediaUrl: "/tmp/pic.png", accountId: "default" }),
+    );
+  });
+
   it("does not send upload-file when target authorization fails", async () => {
     hoisted.resolveAuthorizedWhatsAppOutboundTarget.mockImplementationOnce(() => {
       throw new Error("WhatsApp upload-file blocked");
@@ -469,11 +491,17 @@ describe("whatsapp react action messageId resolution", () => {
     });
   });
 
-  it("reacts in a LID current chat under the +<digits> chat id that stored routes use", async () => {
+  it("reacts in a LID current chat at its LID JID that allowFrom lists", async () => {
+    const lidCfg = {
+      channels: {
+        whatsapp: { actions: { reactions: true }, allowFrom: ["277038292303944@lid"] },
+      },
+    } as OpenClawConfig;
+
     await handleWhatsAppMessageAction({
       action: "react",
       params: { emoji: "❤️" },
-      cfg: baseCfg,
+      cfg: lidCfg,
       accountId: "default",
       toolContext: {
         currentChannelId: "whatsapp:277038292303944@lid",
@@ -481,7 +509,19 @@ describe("whatsapp react action messageId resolution", () => {
         currentMessageId: "ctx-msg-42",
       },
     });
-    expectReactionForwarded({ chatJid: "+277038292303944", emoji: "❤️" });
+
+    expect(hoisted.handleWhatsAppAction).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "react", chatJid: "277038292303944@lid" }),
+      lidCfg,
+    );
+    expect(
+      hoisted.resolveAuthorizedWhatsAppOutboundTarget({
+        cfg: lidCfg,
+        chatJid: "277038292303944@lid",
+        accountId: "default",
+        actionLabel: "reaction",
+      }),
+    ).toEqual({ to: "277038292303944@lid", accountId: "default" });
   });
 
   it("converts numeric toolContext messageId to string", async () => {
