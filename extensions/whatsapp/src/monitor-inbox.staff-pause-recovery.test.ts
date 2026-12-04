@@ -667,22 +667,25 @@ describe("WhatsApp staff pause recovery", () => {
         fromMe: true,
         remoteJid: guestLid,
       });
-      emitMessage(sock, staffReply);
-      await vi.waitFor(
-        () => expect(sock.signalRepository.lidMapping.getPNForLID).toHaveBeenCalledTimes(2),
-        STATE_SETTLE_TIMEOUT_MS,
-      );
-      await new Promise((resolve) => {
-        setTimeout(resolve, PAST_CHAT_LOOKUP_WAIT_MS);
-      });
-      const unsettled =
-        await createWhatsAppDurableInboundQueue(DEFAULT_ACCOUNT_ID).listUnsettled?.();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        emitMessage(sock, staffReply);
+        await vi.waitFor(
+          () => expect(sock.signalRepository.lidMapping.getPNForLID).toHaveBeenCalledTimes(2),
+          STATE_SETTLE_TIMEOUT_MS,
+        );
+        await vi.advanceTimersByTimeAsync(PAST_CHAT_LOOKUP_WAIT_MS);
+        const unsettled =
+          await createWhatsAppDurableInboundQueue(DEFAULT_ACCOUNT_ID).listUnsettled?.();
 
-      expect(unsettled?.claims.map((claim) => claim.id)).toEqual([
-        createWhatsAppDurableInboundMessageId(staffReply.key),
-      ]);
-      for (const answerLookup of pendingLookups) {
-        answerLookup(guestJid);
+        expect(unsettled?.claims.map((claim) => claim.id)).toEqual([
+          createWhatsAppDurableInboundMessageId(staffReply.key),
+        ]);
+      } finally {
+        for (const answerLookup of pendingLookups) {
+          answerLookup(guestJid);
+        }
+        vi.useRealTimers();
       }
       await waitForSettledRows();
     });
