@@ -277,7 +277,7 @@ export function createChannelIngressDrain<
       );
       if (disposition.reason === "retry-limit-exceeded") {
         log(
-          `spooled update ${displayId} on lane ${claim.laneKey ?? displayId} reached retry limit after ${disposition.attempt} attempts; dead-lettered`,
+          `spooled update ${displayId} reached retry limit after ${disposition.attempt} attempts; dead-lettered`,
         );
       }
       return;
@@ -294,7 +294,7 @@ export function createChannelIngressDrain<
       }
       const ageMs = now() - state.startedAt;
       const displayId = state.eventId.replace(/^0+(?=\d)/, "") || state.eventId;
-      const message = `Channel ingress claim→adoption stalled for event ${displayId} on lane ${state.laneKey} after ${ageMs}ms; applying retry policy (handler-timeout).`;
+      const message = `Channel ingress claim→adoption stalled for event ${displayId} after ${ageMs}ms; applying retry policy (handler-timeout).`;
       const timeoutError = new Error(message);
       // Closed guillotine flag — catch must not string-sniff errors.
       state.guillotined = true;
