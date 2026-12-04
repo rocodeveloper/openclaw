@@ -320,9 +320,13 @@ them, the runner stops waiting for a handler after 5 seconds. Set a short
 `timeoutMs`: while the hook runs, the channel holds the guest messages of the
 same chat that no earlier pause covers. Before the channel knows the chat of a
 staff message, it holds the guest messages of every chat. It waits at most 2
-seconds for the lookup of the other JIDs of the chat, and then treats the
-message as a staff message. When the lookup of the phone number of the chat
-takes longer than 2 seconds, the channel retries the staff message later. Until
+seconds for the lookup of the other JIDs of the chat. After that it still skips
+a message whose ID it remembers as a Gateway send under the JID the message
+arrived on or in the store of Gateway sends, and treats every other message as
+a staff message. A staff message that arrives under a LID uses the phone JID
+that WhatsApp sends with it, when there is one. When the lookup of the phone
+number of the chat finds no number or takes longer than 2 seconds, the channel
+retries the staff message later. Until
 a retry finds the chat, for at most 24 hours, the channel also retries the guest
 messages of every chat later instead of deciding them.
 

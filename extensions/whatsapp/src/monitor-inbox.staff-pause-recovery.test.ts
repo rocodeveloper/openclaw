@@ -1,3 +1,6 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import {
   addTestHook,
   createEmptyPluginRegistry,
@@ -7,12 +10,14 @@ import {
 } from "openclaw/plugin-sdk/channel-test-helpers";
 import type { PluginRuntime } from "openclaw/plugin-sdk/core";
 import { createPluginStateKeyedStoreForTests } from "openclaw/plugin-sdk/plugin-state-test-runtime";
+import { setLoggerOverride } from "openclaw/plugin-sdk/runtime-env";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { serializeWhatsAppDurableInboundMessage } from "./inbound/durable-payload.js";
 import {
   createWhatsAppDurableInboundMessageId,
   createWhatsAppDurableInboundQueue,
 } from "./inbound/durable-receive.js";
+import { resetUnresolvedStaffMessages } from "./inbound/message-normalization.js";
 import {
   buildNotifyMessageUpsert,
   DEFAULT_ACCOUNT_ID,
@@ -21,6 +26,7 @@ import {
   mockLoadConfig,
   openInboxMonitor,
   resetWebInboundDedupeForTests,
+  startInboxMonitor,
   waitForInboundWorkDrained,
 } from "./monitor-inbox.test-harness.js";
 import { getWhatsAppRuntime, setWhatsAppRuntime } from "./runtime.js";
@@ -30,6 +36,7 @@ type Inbox = Awaited<ReturnType<typeof openInboxMonitor>>;
 const guestJid = "999@s.whatsapp.net";
 const guestLid = "777@lid";
 const replyJid = "441134960999@s.whatsapp.net";
+const PAST_CHAT_LOOKUP_WAIT_MS = 2_300;
 
 function configureStaffPause(minutes: number) {
   mockLoadConfig.mockReturnValue({
@@ -65,9 +72,15 @@ function chatMessage(params: {
   sentAtMs?: number;
   fromMe?: boolean;
   remoteJid?: string;
+  remoteJidAlt?: string;
 }) {
   return {
-    key: { id: params.id, fromMe: params.fromMe ?? false, remoteJid: params.remoteJid ?? guestJid },
+    key: {
+      id: params.id,
+      fromMe: params.fromMe ?? false,
+      remoteJid: params.remoteJid ?? guestJid,
+      ...(params.remoteJidAlt ? { remoteJidAlt: params.remoteJidAlt } : {}),
+    },
     message: { conversation: `text of ${params.id}` },
     messageTimestamp: params.sentAtMs === undefined ? undefined : params.sentAtMs / 1000,
   };
@@ -106,8 +119,21 @@ async function withInbox<T>(run: (inbox: Inbox) => Promise<T>): Promise<T> {
   }
 }
 
+async function withLiveConfigInbox<T>(run: (inbox: Inbox) => Promise<T>): Promise<T> {
+  const onMessage = vi.fn();
+  const { listener, sock } = await startInboxMonitor(onMessage, {
+    loadConfig: () => mockLoadConfig() as never,
+  });
+  try {
+    return await run({ onMessage, listener, sock });
+  } finally {
+    await listener.close();
+  }
+}
+
 async function restartGatewayWithEmptyQueue() {
   resetWebInboundDedupeForTests();
+  resetUnresolvedStaffMessages();
   (await import("./inbound/staff-pause.js")).resetStaffPauses();
   const runtime = getWhatsAppRuntime();
   const stateDir = `/tmp/openclaw-whatsapp-recovery-${Date.now()}-${Math.random()}`;
@@ -166,6 +192,35 @@ function answerSendsWithRequestedId(sock: Inbox["sock"]) {
     },
   );
   return messageIds;
+}
+
+async function captureLog() {
+  const logDir = await fs.mkdtemp(path.join(os.tmpdir(), "openclaw-whatsapp-staff-log-"));
+  const logPath = path.join(logDir, "whatsapp.log");
+  setLoggerOverride({ level: "trace", file: logPath });
+  return {
+    lines: async () =>
+      (await fs.readFile(logPath, "utf8").catch(() => "")).split("\n").filter(Boolean),
+    remove: () => fs.rm(logDir, { recursive: true, force: true }),
+  };
+}
+
+const REDELIVERY_WARNING =
+  "failed normalizing a redelivered WhatsApp inbound; no read receipt sent";
+
+async function waitForStaffRowAttempt(staffReply: ReturnType<typeof chatMessage>) {
+  const queue = createWhatsAppDurableInboundQueue(DEFAULT_ACCOUNT_ID);
+  const staffRowId = createWhatsAppDurableInboundMessageId(staffReply.key);
+  await vi.waitFor(async () => {
+    const unsettled = await queue.listUnsettled?.();
+    expect(unsettled?.pending.some((row) => row.id === staffRowId && row.attempts > 0)).toBe(true);
+  }, STATE_SETTLE_TIMEOUT_MS);
+}
+
+function readReceiptIds(sock: Inbox["sock"]) {
+  return sock.readMessages.mock.calls.flatMap(([keys]: [Array<{ id: string }>]) =>
+    keys.map((key) => key.id),
+  );
 }
 
 async function waitForSettledRows() {
@@ -469,6 +524,270 @@ describe("WhatsApp staff pause recovery", () => {
       expect(agentSenders(onMessage)).toEqual(["+888"]);
     });
     expect(handedOver.toSorted()).toEqual(["staff-unresolved", `while-unresolved-${guestJid}`]);
+  });
+
+  it("answers the guests of every chat once 24 hours have passed since a staff message whose phone lookup never answers", async () => {
+    const startMs = freezeClock();
+    configureStaffPause(30);
+    await withInbox(async ({ onMessage, sock }) => {
+      const lookupStarted = Promise.withResolvers<void>();
+      let lookupsAnswer = false;
+      sock.signalRepository.lidMapping.getPNForLID.mockImplementation(() => {
+        lookupStarted.resolve();
+        return lookupsAnswer ? Promise.resolve(guestJid) : new Promise(() => {});
+      });
+      emitMessage(
+        sock,
+        chatMessage({
+          id: "staff-never-found",
+          sentAtMs: startMs,
+          fromMe: true,
+          remoteJid: guestLid,
+        }),
+      );
+      await lookupStarted.promise;
+      vi.setSystemTime(startMs + 24 * 60 * 60_000);
+      emitGuestMessages(sock, "after-lookup-window");
+      await vi.waitFor(
+        () => expect(agentSenders(onMessage)).toEqual(["+888", "+999"]),
+        STATE_SETTLE_TIMEOUT_MS,
+      );
+      lookupsAnswer = true;
+      await waitForSettledRows();
+    });
+  });
+
+  it("holds the guest messages while the phone lookup of a staff message finds no number and pauses its chat once a retry finds it", async () => {
+    configureStaffPause(30);
+    const handedOver = collectPausedMessages();
+    await withInbox(async ({ onMessage, sock }) => {
+      let lookupsAnswer = false;
+      sock.signalRepository.lidMapping.getPNForLID.mockImplementation(async () =>
+        lookupsAnswer ? guestJid : null,
+      );
+      const staffReply = chatMessage({
+        id: "staff-without-number",
+        sentAtMs: Date.now(),
+        fromMe: true,
+        remoteJid: guestLid,
+      });
+      emitMessage(sock, staffReply);
+      await waitForStaffRowAttempt(staffReply);
+      emitGuestMessages(sock, "while-without-number");
+      lookupsAnswer = true;
+      await waitForSettledRows();
+
+      expect(agentSenders(onMessage)).toEqual(["+888"]);
+    });
+    expect(handedOver.toSorted()).toEqual([
+      "staff-without-number",
+      `while-without-number-${guestJid}`,
+    ]);
+  });
+
+  it("pauses the chat of a staff LID message from its phone JID while the phone lookup does not answer", async () => {
+    configureStaffPause(30);
+    const handedOver = collectPausedMessages();
+    await withInbox(async ({ onMessage, sock }) => {
+      sock.signalRepository.lidMapping.getPNForLID.mockImplementation(() => new Promise(() => {}));
+      emitMessage(
+        sock,
+        chatMessage({
+          id: "staff-with-phone-jid",
+          sentAtMs: Date.now(),
+          fromMe: true,
+          remoteJid: guestLid,
+          remoteJidAlt: replyJid,
+        }),
+      );
+      await waitForSettledRows();
+      emitMessage(sock, chatMessage({ id: "guest-of-phone-jid", remoteJid: replyJid }));
+      emitMessage(
+        sock,
+        chatMessage({ id: "guest-of-other-chat", remoteJid: "888@s.whatsapp.net" }),
+      );
+      await waitForSettledRows();
+
+      expect(agentSenders(onMessage)).toEqual(["+888"]);
+    });
+    expect(handedOver.toSorted()).toEqual(["guest-of-phone-jid", "staff-with-phone-jid"]);
+  });
+
+  it("holds the guest messages on a new socket while a staff message of the closed socket has no chat", async () => {
+    configureStaffPause(30);
+    const staffReply = chatMessage({
+      id: "staff-before-reconnect",
+      sentAtMs: Date.now(),
+      fromMe: true,
+      remoteJid: guestLid,
+    });
+    await withInbox(async ({ sock }) => {
+      sock.signalRepository.lidMapping.getPNForLID.mockImplementation(() => new Promise(() => {}));
+      emitMessage(sock, staffReply);
+      await waitForStaffRowAttempt(staffReply);
+    });
+    await withInbox(async ({ onMessage, sock }) => {
+      let lookupsAnswer = false;
+      sock.signalRepository.lidMapping.getPNForLID.mockImplementation(() =>
+        lookupsAnswer ? Promise.resolve(guestJid) : new Promise(() => {}),
+      );
+      emitGuestMessages(sock, "after-reconnect");
+      const queue = createWhatsAppDurableInboundQueue(DEFAULT_ACCOUNT_ID);
+      const guestRowIds = [guestJid, "888@s.whatsapp.net"].map((remoteJid) =>
+        createWhatsAppDurableInboundMessageId({ remoteJid, id: `after-reconnect-${remoteJid}` }),
+      );
+      await vi.waitFor(async () => {
+        const unsettled = await queue.listUnsettled?.();
+        const retriedRowIds = unsettled?.pending
+          .filter((row) => row.attempts > 0)
+          .map((row) => row.id);
+        expect(guestRowIds.map((id) => retriedRowIds?.includes(id))).toEqual([true, true]);
+      }, STATE_SETTLE_TIMEOUT_MS);
+      expect(onMessage).not.toHaveBeenCalled();
+      lookupsAnswer = true;
+      await waitForSettledRows();
+
+      expect(agentSenders(onMessage)).toEqual(["+888"]);
+    });
+  });
+
+  it("keeps a staff message with a hung phone lookup in its first attempt while the staff pause is off", async () => {
+    configureStaffPause(0);
+    await withInbox(async ({ sock }) => {
+      const pendingLookups: Array<(jid: string) => void> = [];
+      sock.signalRepository.lidMapping.getPNForLID.mockImplementation(
+        () =>
+          new Promise<string>((resolve) => {
+            pendingLookups.push(resolve);
+          }),
+      );
+      const staffReply = chatMessage({
+        id: "staff-pause-off",
+        sentAtMs: Date.now(),
+        fromMe: true,
+        remoteJid: guestLid,
+      });
+      emitMessage(sock, staffReply);
+      await vi.waitFor(
+        () => expect(sock.signalRepository.lidMapping.getPNForLID).toHaveBeenCalledTimes(2),
+        STATE_SETTLE_TIMEOUT_MS,
+      );
+      await new Promise((resolve) => {
+        setTimeout(resolve, PAST_CHAT_LOOKUP_WAIT_MS);
+      });
+      const unsettled =
+        await createWhatsAppDurableInboundQueue(DEFAULT_ACCOUNT_ID).listUnsettled?.();
+
+      expect(unsettled?.claims.map((claim) => claim.id)).toEqual([
+        createWhatsAppDurableInboundMessageId(staffReply.key),
+      ]);
+      for (const answerLookup of pendingLookups) {
+        answerLookup(guestJid);
+      }
+      await waitForSettledRows();
+    });
+  });
+
+  it("logs only the error name and sends no read receipt when a redelivered message fails normalization", async () => {
+    const log = await captureLog();
+    try {
+      await withLiveConfigInbox(async ({ sock }) => {
+        const guestMessage = chatMessage({ id: "redelivered-fails" });
+        emitMessage(sock, guestMessage);
+        await waitForSettledRows();
+        sock.readMessages.mockClear();
+        mockLoadConfig.mockImplementation(() => {
+          throw new Error("config of +441134960999 is unreadable");
+        });
+        emitMessage(sock, guestMessage);
+        await vi.waitFor(async () => {
+          expect((await log.lines()).filter((line) => line.includes(REDELIVERY_WARNING))).toEqual([
+            expect.stringContaining('"error":"Error"'),
+          ]);
+        }, STATE_SETTLE_TIMEOUT_MS);
+        await waitForInboundWorkDrained();
+
+        expect(readReceiptIds(sock)).toEqual([]);
+      });
+    } finally {
+      await log.remove();
+    }
+  });
+
+  it("skips the read receipt of a redelivered guest message without a warning while a staff message has no chat", async () => {
+    configureStaffPause(0);
+    const log = await captureLog();
+    try {
+      await withLiveConfigInbox(async ({ sock }) => {
+        const undecidedGuest = chatMessage({ id: "guest-without-decision" });
+        emitMessage(sock, undecidedGuest);
+        await waitForSettledRows();
+        configureStaffPause(30);
+        const decidedGuest = chatMessage({
+          id: "guest-with-decision",
+          remoteJid: "888@s.whatsapp.net",
+        });
+        emitMessage(sock, decidedGuest);
+        await waitForSettledRows();
+        let lookupsAnswer = false;
+        sock.signalRepository.lidMapping.getPNForLID.mockImplementation(() =>
+          lookupsAnswer ? Promise.resolve(guestJid) : new Promise(() => {}),
+        );
+        const staffReply = chatMessage({
+          id: "staff-without-chat",
+          sentAtMs: Date.now(),
+          fromMe: true,
+          remoteJid: guestLid,
+        });
+        emitMessage(sock, staffReply);
+        await waitForStaffRowAttempt(staffReply);
+        sock.readMessages.mockClear();
+        sock.ev.emit("messages.upsert", {
+          type: "notify",
+          messages: [undecidedGuest, decidedGuest],
+        });
+        await vi.waitFor(
+          () => expect(readReceiptIds(sock)).toEqual(["guest-with-decision"]),
+          STATE_SETTLE_TIMEOUT_MS,
+        );
+        lookupsAnswer = true;
+        await waitForSettledRows();
+
+        expect((await log.lines()).filter((line) => line.includes(REDELIVERY_WARNING))).toEqual([]);
+      });
+    } finally {
+      await log.remove();
+    }
+  });
+
+  it("logs the staff pause decisions without the account id", async () => {
+    configureStaffPause(30);
+    const log = await captureLog();
+    try {
+      await withInbox(async ({ sock }) => {
+        emitMessage(
+          sock,
+          chatMessage({
+            id: "staff-logged",
+            sentAtMs: Date.now(),
+            fromMe: true,
+            remoteJid: replyJid,
+          }),
+        );
+        await waitForSettledRows();
+        emitMessage(sock, chatMessage({ id: "guest-logged", remoteJid: replyJid }));
+        await waitForSettledRows();
+      });
+      const staffLines = (await log.lines()).filter((line) =>
+        /staff (message|pause active): /.test(line),
+      );
+
+      expect(
+        staffLines.map((line) => /staff (message|pause active): chat=\*\*\*999 /.test(line)),
+      ).toEqual([true, true]);
+    } finally {
+      await log.remove();
+    }
   });
 
   it("recognizes an own send whose echo arrives before the send answers", async () => {

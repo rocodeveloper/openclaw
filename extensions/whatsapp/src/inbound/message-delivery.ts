@@ -42,6 +42,7 @@ import {
 } from "./message-enrichment.js";
 import {
   createWhatsAppInboundMessageNormalizer,
+  StaffChatLookupPendingError,
   type WhatsAppNormalizedInboundMessage,
 } from "./message-normalization.js";
 import { addWhatsAppOutboundMentionsToContent } from "./outbound-mentions.js";
@@ -598,7 +599,15 @@ export function createWhatsAppMessageDeliveryCoordinator(options: WhatsAppMessag
         finishPreparation(undefined);
         const redelivered = isOutboundDirectMessage(msg)
           ? null
-          : await normalizeInboundMessage(msg, receivedAt).catch(() => null);
+          : await normalizeInboundMessage(msg, receivedAt).catch((error: unknown) => {
+              if (!(error instanceof StaffChatLookupPendingError)) {
+                inboundLogger.warn(
+                  { error: error instanceof Error ? error.name : typeof error },
+                  "failed normalizing a redelivered WhatsApp inbound; no read receipt sent",
+                );
+              }
+              return null;
+            });
         if (redelivered?.kind === "admitted") {
           await maybeMarkNonSelfChatReadReceipt(redelivered, buildReadReceiptTarget(redelivered));
         }

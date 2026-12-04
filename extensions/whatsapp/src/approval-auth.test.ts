@@ -32,6 +32,17 @@ describe("whatsappApprovalAuth", () => {
     });
   });
 
+  it("authorizes a LID sender listed by its +<digits> approver id", () => {
+    expect(
+      whatsappApprovalAuth.authorizeActorAction({
+        cfg: { channels: { whatsapp: { allowFrom: ["+277038292303944"] } } },
+        senderId: "277038292303944@lid",
+        action: "approve",
+        approvalKind: "exec",
+      }),
+    ).toEqual({ authorized: true });
+  });
+
   it("does not treat defaultTo as an explicit approval approver", () => {
     expect(
       getWhatsAppApprovalApprovers({

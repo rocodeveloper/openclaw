@@ -145,10 +145,16 @@ describe("toWhatsappJid", () => {
     { name: "a phone with a leading zero", target: "+0001134960123" },
     { name: "a phone JID with a leading zero", target: "0001134960123@s.whatsapp.net" },
     { name: "a phone with a letter", target: "+441134960123x4" },
+    { name: "a hosted JID that is not E.164", target: "0000000@hosted" },
+    {
+      name: "a phone JID with a bad device suffix",
+      target: "441134960123:x1@s.whatsapp.net",
+    },
   ])("refuses $name without naming it and keeps a LID JID", ({ target }) => {
     for (const toJid of [toWhatsappJid, toWhatsappJidWithLid]) {
       expect(() => toJid(target)).toThrow(/^WhatsApp target is not an E\.164 phone number$/);
       expect(toJid("12345@lid")).toBe("12345@lid");
+      expect(toJid("12345@hosted.lid")).toBe("12345@hosted.lid");
     }
   });
 });

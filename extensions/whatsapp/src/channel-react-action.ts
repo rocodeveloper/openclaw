@@ -8,7 +8,7 @@ import {
   resolveWhatsAppMediaMaxBytes,
   resolveReactionMessageId,
   handleWhatsAppAction,
-  normalizeWhatsAppTarget,
+  normalizeWhatsAppPeerId,
   readStringOrNumberParam,
   readStringParam,
   sendMessageWhatsApp,
@@ -67,7 +67,7 @@ function readWhatsAppActionChatJid(params: WhatsAppMessageActionParams): string 
   ) {
     return undefined;
   }
-  return normalizeWhatsAppTarget(params.toolContext.currentChannelId) ?? undefined;
+  return normalizeWhatsAppPeerId(params.toolContext.currentChannelId) ?? undefined;
 }
 
 function decodeUploadFileMediaPayload(params: {
@@ -181,10 +181,10 @@ export async function handleWhatsAppMessageAction(params: WhatsAppMessageActionP
   }
   const isWhatsAppSource = params.toolContext?.currentChannelProvider === WHATSAPP_CHANNEL;
   const explicitTarget = readWhatsAppActionChatJid(params);
-  const normalizedTarget = explicitTarget ? normalizeWhatsAppTarget(explicitTarget) : null;
+  const normalizedTarget = explicitTarget ? normalizeWhatsAppPeerId(explicitTarget) : null;
   const normalizedCurrent =
     isWhatsAppSource && params.toolContext?.currentChannelId
-      ? normalizeWhatsAppTarget(params.toolContext.currentChannelId)
+      ? normalizeWhatsAppPeerId(params.toolContext.currentChannelId)
       : null;
   const isCrossChat =
     normalizedTarget != null &&

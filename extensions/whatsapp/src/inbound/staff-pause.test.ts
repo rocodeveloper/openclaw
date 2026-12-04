@@ -392,6 +392,61 @@ describe("WhatsApp staff pause when its store is not usable", () => {
     ]);
   });
 
+  it.each([
+    {
+      failedNamespace: "whatsapp.staff-pauses",
+      readableNamespace: "whatsapp.staff-decisions",
+      readableChat: otherChat,
+      failedChat: chat,
+    },
+    {
+      failedNamespace: "whatsapp.staff-decisions",
+      readableNamespace: "whatsapp.staff-pauses",
+      readableChat: chat,
+      failedChat: otherChat,
+    },
+  ])(
+    "uses the stored pauses at once when $failedNamespace cannot be read and reads only that one again",
+    async ({ failedNamespace, readableNamespace, readableChat, failedChat }) => {
+      const rowsByNamespace: Record<string, StoredRow[]> = {
+        "whatsapp.staff-pauses": [{ key: chatKeyOf(chat), value: now + pauseMs }],
+        "whatsapp.staff-decisions": [
+          {
+            key: "staff-decision-1",
+            value: { pauseEndsAt: now + pauseMs, chatKey: chatKeyOf(otherChat) },
+          },
+        ],
+      };
+      const reads: Record<string, number> = {};
+      whatsAppRuntimeStore.setRuntime({
+        state: {
+          openKeyedStore: ({ namespace }: { namespace: string }) => ({
+            entries: async () => {
+              reads[namespace] = (reads[namespace] ?? 0) + 1;
+              if (namespace === failedNamespace && reads[namespace] === 1) {
+                throw storeFailure;
+              }
+              return rowsByNamespace[namespace] ?? [];
+            },
+            observe: emptyRow,
+            compareAndApply: writeTo([]),
+          }),
+        },
+        logging: { getChildLogger: () => ({ warn: vi.fn() }) },
+      } as never);
+
+      const readablePauseEnd = await getActiveStaffPauseEnd({
+        ...readableChat,
+        receivedAtMs: now + 1,
+      });
+      const failedPauseEnd = await getActiveStaffPauseEnd({ ...failedChat, receivedAtMs: now + 1 });
+      await getActiveStaffPauseEnd({ ...chat, receivedAtMs: now + 1 });
+
+      expect([readablePauseEnd, failedPauseEnd]).toEqual([now + pauseMs, now + pauseMs]);
+      expect(reads).toEqual({ [failedNamespace]: 2, [readableNamespace]: 1 });
+    },
+  );
+
   it("keeps and uses a later stored pause end when the stored pauses could not be read", async () => {
     const storedRows: StoredRow[] = [];
     useStore(() => ({

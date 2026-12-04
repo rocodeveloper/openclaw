@@ -495,8 +495,8 @@ describe("web monitor inbox", () => {
     },
     {
       name: "hosted phone JIDs",
-      outboundJid: "123:7@hosted",
-      echoedJid: "123:7@hosted",
+      outboundJid: "441134960555:7@hosted",
+      echoedJid: "441134960555:7@hosted",
     },
     {
       name: "hosted LID JIDs",
@@ -567,7 +567,7 @@ describe("web monitor inbox", () => {
       channels: {
         whatsapp: {
           selfChatMode: true,
-          allowFrom: ["+123"],
+          allowFrom: ["+441134960555"],
         },
       },
       messages: DEFAULT_MESSAGES_CFG,
@@ -575,19 +575,19 @@ describe("web monitor inbox", () => {
 
     const { listener, sock } = await startInboxMonitor(vi.fn());
     sock.sendMessage.mockResolvedValueOnce({ key: { id: "scoped-hosted-echo" } });
-    await listener.sendMessage("123:7@hosted", "gateway self echo");
+    await listener.sendMessage("441134960555:7@hosted", "gateway self echo");
 
     expect(
       isRecentOutboundMessage({
         accountId: "other-account",
-        remoteJid: "123@s.whatsapp.net",
+        remoteJid: "441134960555@s.whatsapp.net",
         messageId: "scoped-hosted-echo",
       }),
     ).toBe(false);
     expect(
       isRecentOutboundMessage({
         accountId: "default",
-        remoteJid: "123@s.whatsapp.net",
+        remoteJid: "441134960555@s.whatsapp.net",
         messageId: "other-message",
       }),
     ).toBe(false);

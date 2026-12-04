@@ -178,6 +178,7 @@ export async function createWaSocket(
     getMessage?: (key: WAMessageKey) => Promise<proto.IMessage | undefined>;
     cachedGroupMetadata?: (jid: string) => Promise<GroupMetadata | undefined>;
     waWebSocketUrl?: string | URL;
+    waWebVersionTimeoutMs?: number;
   } & WhatsAppSocketTimingOptions = {},
 ): Promise<ReturnType<typeof makeWASocket>> {
   return await createWaSocketInternal(printQr, verbose, opts, "normal");
@@ -215,7 +216,10 @@ async function createWaSocketInternal(
   const saveCreds = async () => {
     await writeCredsJsonAtomically(authDir, state.creds);
   };
-  const version = await resolveWaWebVersion(sessionLogger);
+  const version = await resolveWaWebVersion(
+    sessionLogger,
+    opts.waWebVersionTimeoutMs ?? LIVE_WA_WEB_VERSION_TIMEOUT_MS,
+  );
   const waWebSocketUrl = resolveWaWebSocketUrl(opts.waWebSocketUrl) ?? resolveEnvWaWebSocketUrl();
   // The media agent owns proxy failures; an absent agent permits direct uploads.
   const fetchAgent = createNodeProxyAgent({ mode: "env", protocol: "https" });
@@ -396,10 +400,11 @@ export async function createWaDirectorySocket(
   return await createWaSocketInternal(false, false, { authDir }, "directory");
 }
 
-async function resolveWaWebVersion(logger: ReturnType<typeof getChildLogger>): Promise<WAVersion> {
-  const live = await fetchLatestWaWebVersion({
-    signal: AbortSignal.timeout(LIVE_WA_WEB_VERSION_TIMEOUT_MS),
-  });
+async function resolveWaWebVersion(
+  logger: ReturnType<typeof getChildLogger>,
+  timeoutMs: number,
+): Promise<WAVersion> {
+  const live = await fetchLatestWaWebVersion({ signal: AbortSignal.timeout(timeoutMs) });
   if (!live.isLatest) {
     logger.warn(
       { error: formatError(live.error), version: live.version.join(".") },

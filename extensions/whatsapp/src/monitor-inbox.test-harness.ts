@@ -454,6 +454,7 @@ export function installWebMonitorInboxUnitTestHooks() {
     }
     resetWebInboundDedupe();
     (await import("./inbound/staff-pause.js")).resetStaffPauses();
+    (await import("./inbound/message-normalization.js")).resetUnresolvedStaffMessages();
     authDir = fsSync.mkdtempSync(path.join(os.tmpdir(), "openclaw-auth-"));
   });
 

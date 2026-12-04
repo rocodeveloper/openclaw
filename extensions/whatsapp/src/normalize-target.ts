@@ -61,6 +61,17 @@ function extractUserJidPhone(jid: string): string | null {
 }
 
 export function normalizeWhatsAppTarget(value: string): string | null {
+  return normalizeWhatsAppTargetWithLidForm(value, (lid) => `${lid}@lid`);
+}
+
+export function normalizeWhatsAppPeerId(value: string): string | null {
+  return normalizeWhatsAppTargetWithLidForm(value, (lid) => `+${lid}`);
+}
+
+function normalizeWhatsAppTargetWithLidForm(
+  value: string,
+  formatLid: (lid: string) => string,
+): string | null {
   const candidate = stripWhatsAppTargetPrefixes(value);
   if (!candidate) {
     return null;
@@ -75,7 +86,7 @@ export function normalizeWhatsAppTarget(value: string): string | null {
   }
   const lid = candidate.match(WHATSAPP_LID_RE)?.[1];
   if (lid) {
-    return `${lid}@lid`;
+    return formatLid(lid);
   }
   const phone = extractUserJidPhone(candidate);
   if (phone) {

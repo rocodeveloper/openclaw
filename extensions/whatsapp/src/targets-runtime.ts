@@ -72,11 +72,16 @@ function toE164PhoneDigits(number: string): string {
   return parseWhatsAppE164Phone(number)?.slice(1) ?? throwNotE164Phone();
 }
 
-const PHONE_DOMAIN_JID_RE = /^([^:@]+)(?::\d+)?@(?:s\.whatsapp\.net|c\.us)$/i;
+const PHONE_DOMAIN_JID_RE = /^(.*)@(?:s\.whatsapp\.net|c\.us|hosted)$/i;
+const PHONE_LOCAL_PART_RE = /^(\d+)(?::\d+)?$/;
 
 function assertPhoneDomainJid(jid: string): string {
-  const phone = PHONE_DOMAIN_JID_RE.exec(jid)?.[1];
-  if (phone !== undefined && !isWhatsAppE164Phone(`+${phone}`)) {
+  const localPart = PHONE_DOMAIN_JID_RE.exec(jid)?.[1];
+  if (localPart === undefined) {
+    return jid;
+  }
+  const phone = PHONE_LOCAL_PART_RE.exec(localPart)?.[1];
+  if (phone === undefined || !isWhatsAppE164Phone(`+${phone}`)) {
     throwNotE164Phone();
   }
   return jid;

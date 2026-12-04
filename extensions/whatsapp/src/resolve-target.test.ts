@@ -128,8 +128,9 @@ describe("normalizeWhatsAppAllowFromEntries", () => {
         " whatsapp:+441134960123 ",
         "*",
         "441134960124@s.whatsapp.net",
+        "277038292303944@lid",
       ]),
-    ).toEqual(["441134960123", "*", "441134960124"]);
+    ).toEqual(["441134960123", "*", "441134960124", "277038292303944"]);
   });
 
   it("deduplicates entries after WhatsApp target normalization", () => {

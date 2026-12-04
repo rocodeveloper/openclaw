@@ -2,6 +2,7 @@ import type { AnyMessageContent, WAMessage } from "baileys";
 import type { OpenClawConfig } from "openclaw/plugin-sdk/config-contracts";
 import { getGlobalHookRunner } from "openclaw/plugin-sdk/plugin-runtime";
 import { raceWithTimeout } from "openclaw/plugin-sdk/time-runtime";
+import { isWhatsAppE164Phone } from "../normalize-target.js";
 import { checkInboundAccessControl } from "./access-control.js";
 import { isRecentOutboundMessage } from "./dedupe.js";
 import { hasInboundUserContent } from "./extract.js";
@@ -42,6 +43,16 @@ type PendingStaffMessage = { chat: string | undefined; settled: Promise<void> };
 type PendingStaffMessageTracker = { identify: (chat: string) => void; settle: () => void };
 
 const CHAT_LOOKUP_WAIT_MS = 2_000;
+const LID_JID_RE = /@(?:lid|hosted\.lid)$/;
+const PHONE_JID_RE = /^(\d+)(?::\d+)?@(?:s\.whatsapp\.net|hosted)$/;
+
+function readPhoneJid(jid: string | null | undefined): string | undefined {
+  if (!jid) {
+    return undefined;
+  }
+  const digits = PHONE_JID_RE.exec(jid)?.[1];
+  return digits !== undefined && isWhatsAppE164Phone(`+${digits}`) ? jid : undefined;
+}
 
 export class StaffChatLookupPendingError extends Error {
   readonly code = "WHATSAPP_STAFF_CHAT_LOOKUP_PENDING";
@@ -87,6 +98,12 @@ function toPausedMessage(
   };
 }
 
+const unresolvedStaffMessagesByAccount = new Map<string, Map<string, number>>();
+
+export function resetUnresolvedStaffMessages(): void {
+  unresolvedStaffMessagesByAccount.clear();
+}
+
 export function createWhatsAppInboundMessageNormalizer(options: {
   cfg: OpenClawConfig;
   loadConfig?: () => OpenClawConfig;
@@ -100,7 +117,9 @@ export function createWhatsAppInboundMessageNormalizer(options: {
 }) {
   const { socketSession, groupMetadata } = options;
   const pendingStaffMessages = new Set<PendingStaffMessage>();
-  const unresolvedStaffMessages = new Map<string, number>();
+  const unresolvedStaffMessages =
+    unresolvedStaffMessagesByAccount.get(options.accountId) ?? new Map<string, number>();
+  unresolvedStaffMessagesByAccount.set(options.accountId, unresolvedStaffMessages);
   const isStaffPauseOn = () =>
     resolveStaffPauseMinutes({
       cfg: options.loadConfig?.() ?? options.cfg,
@@ -163,23 +182,19 @@ export function createWhatsAppInboundMessageNormalizer(options: {
   };
 
   const logOwnSend = (chat: string) => {
-    options.logInfo(
-      `staff message: account=${options.accountId} chat=${maskChatForLog(chat)} own send, no pause`,
-    );
+    options.logInfo(`staff message: chat=${maskChatForLog(chat)} own send, no pause`);
   };
 
   const logStaffPause = (chat: string, pauseMinutes: number, pauseEndsAt: number | undefined) => {
     options.logInfo(
-      `staff message: account=${options.accountId} chat=${maskChatForLog(chat)} ${describeStaffPause({ pauseMinutes, pauseEndsAt })}`,
+      `staff message: chat=${maskChatForLog(chat)} ${describeStaffPause({ pauseMinutes, pauseEndsAt })}`,
     );
   };
 
   const logStoredStaffDecision = (chat: string, pauseEndsAt: number | undefined) => {
     const decision =
       pauseEndsAt === undefined ? "no pause" : `pause until ${new Date(pauseEndsAt).toISOString()}`;
-    options.logInfo(
-      `staff message: account=${options.accountId} chat=${maskChatForLog(chat)} decided at receipt, ${decision}`,
-    );
+    options.logInfo(`staff message: chat=${maskChatForLog(chat)} decided at receipt, ${decision}`);
   };
 
   const trackPendingStaffMessage = (): PendingStaffMessageTracker => {
@@ -349,11 +364,13 @@ export function createWhatsAppInboundMessageNormalizer(options: {
 
   const resolveStaffChat = async (msg: WAMessage, remoteJid: string, receivedAtMs: number) => {
     const lookupPending = Symbol("lookup-pending");
+    const lid = LID_JID_RE.test(remoteJid);
+    const lookupJid = lid ? (readPhoneJid(msg.key?.remoteJidAlt) ?? remoteJid) : remoteJid;
     const chat = await withinChatLookupWait<string | null | typeof lookupPending>(
-      () => socketSession.resolveInboundJid(remoteJid),
+      () => socketSession.resolveInboundJid(lookupJid),
       lookupPending,
     );
-    if (chat !== lookupPending) {
+    if (chat !== lookupPending && (chat !== null || !lid)) {
       return chat;
     }
     const messageId = msg.key?.id;
@@ -369,7 +386,7 @@ export function createWhatsAppInboundMessageNormalizer(options: {
     receivedAtMs: number,
     staffMessage: PendingStaffMessageTracker | undefined,
   ) =>
-    staffMessage
+    staffMessage && isStaffPauseOn()
       ? resolveStaffChat(msg, remoteJid, receivedAtMs)
       : socketSession.resolveInboundJid(remoteJid);
 
@@ -444,7 +461,7 @@ export function createWhatsAppInboundMessageNormalizer(options: {
       const pauseEndsAt = await resolveGuestPause(chatMessage);
       if (pauseEndsAt !== undefined) {
         options.logInfo(
-          `staff pause active: account=${options.accountId} chat=${maskChatForLog(from)} until ${new Date(pauseEndsAt).toISOString()}, skipping agent`,
+          `staff pause active: chat=${maskChatForLog(from)} until ${new Date(pauseEndsAt).toISOString()}, skipping agent`,
         );
         return toPausedMessage("guest", chatMessage);
       }
@@ -484,6 +501,11 @@ export function createWhatsAppInboundMessageNormalizer(options: {
     }
     if (group || !msg.key?.fromMe) {
       return normalizeChatMessage(msg, remoteJid, group, receivedAtMs);
+    }
+    if (!isStaffPauseOn()) {
+      return (await isEchoUnderEquivalentDirectChatJid(msg, remoteJid))
+        ? null
+        : normalizeChatMessage(msg, remoteJid, group, receivedAtMs);
     }
     const staffMessage = trackPendingStaffMessage();
     let chatLookupPending = false;

@@ -623,7 +623,7 @@ describe("WhatsApp staff pause across a gateway restart", () => {
     expect(openPauseStore.mock.calls.length).toBe(opensWhileOn);
   });
 
-  it("reads the stored pauses again for the next message after a read failed", async () => {
+  it("restores the pause from the stored staff decision while the pause store fails, and reads the pause store again for the next message", async () => {
     const startMs = freezeClock();
     configureStaffPause(30);
     await sendStaffMessage("staff-before-read-failure", startMs);
@@ -634,9 +634,11 @@ describe("WhatsApp staff pause across a gateway restart", () => {
     });
     const sendersDuringFailure = await sendersAnsweredAt(startMs + 60_000, "read-failed");
     openPauseStore.mockReset();
+    const sendersAfterFailure = await sendersAnsweredAt(startMs + 120_000, "read-again");
 
-    expect(sendersDuringFailure).toEqual(["+888", "+999"]);
-    expect(await sendersAnsweredAt(startMs + 120_000, "read-again")).toEqual(["+888"]);
+    expect(sendersDuringFailure).toEqual(["+888"]);
+    expect(sendersAfterFailure).toEqual(["+888"]);
+    expect(openPauseStore).toHaveBeenCalled();
   });
 
   it("stores a hashed chat and the pause end, and expires the row at the pause end", async () => {

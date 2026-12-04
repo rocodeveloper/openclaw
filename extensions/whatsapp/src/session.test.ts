@@ -241,6 +241,23 @@ describe("web session", () => {
     await vi.waitFor(() => expect(fsSync.readFileSync(logPath, "utf8")).toContain("2.3000.1"));
   });
 
+  it("advertises the bundled Baileys version once the live version lookup reaches its deadline", async () => {
+    vi.mocked(baileys.fetchLatestWaWebVersion).mockImplementationOnce(async (options) => {
+      const signal = options?.signal ?? new AbortController().signal;
+      await new Promise((resolve) => {
+        signal.addEventListener("abort", resolve, { once: true });
+      });
+      return { version: [2, 3000, 1], isLatest: false, error: signal.reason };
+    });
+
+    await createWaSocket(false, false, {
+      authDir: createTempAuthDir("openclaw-wa-version-deadline"),
+      waWebVersionTimeoutMs: 1,
+    });
+
+    expect(vi.mocked(baileys.makeWASocket).mock.calls.at(-1)?.[0].version).toEqual([2, 3000, 1]);
+  });
+
   it("creates standalone directory sockets without inbound message consumers", async () => {
     const authDir = createTempAuthDir("openclaw-wa-directory-socket");
     const ws = new EventEmitter() as EventEmitter & { close: ReturnType<typeof vi.fn> };

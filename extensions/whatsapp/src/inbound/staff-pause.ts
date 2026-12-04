@@ -7,7 +7,13 @@ import { readStoredStaffPauses, storeStaffPauseEnd } from "./staff-pause-store.j
 
 const pauseEndsAtByChat = new Map<string, number>();
 const ownSendExpiresAtByMessage = new Map<string, number>();
-let storedPausesLoaded = false;
+const PAUSE_SOURCES = {
+  pauseStore: readStoredStaffPauses,
+  staffDecisions: readStaffDecisionPauses,
+} satisfies Record<string, () => Promise<ReadonlyMap<string, number> | undefined>>;
+type PauseSource = keyof typeof PAUSE_SOURCES;
+const PAUSE_SOURCE_NAMES = Object.keys(PAUSE_SOURCES) as PauseSource[];
+const loadedPauseSources = new Set<PauseSource>();
 let storedPausesLoad: Promise<void> | undefined;
 
 const staffPauseState = createBoundedStateAccess(
@@ -19,30 +25,35 @@ async function settleWithinStoreWait(operation: () => Promise<void>): Promise<vo
   await staffPauseState.attempt(operation);
 }
 
-async function mergeStoredPauses(): Promise<void> {
-  const storedPauses = await readStoredStaffPauses();
-  if (!storedPauses) {
+async function loadPauseSource(source: PauseSource): Promise<void> {
+  if (loadedPauseSources.has(source)) {
     return;
   }
-  const now = Date.now();
-  for (const pauses of [storedPauses, await readStaffDecisionPauses()]) {
+  await settleWithinStoreWait(async () => {
+    const pauses = await PAUSE_SOURCES[source]();
+    if (!pauses) {
+      return;
+    }
+    const now = Date.now();
     for (const [chatKey, pauseEndsAt] of pauses) {
       if (pauseEndsAt > now) {
         extendPauseEnd(chatKey, pauseEndsAt);
       }
     }
-  }
-  storedPausesLoaded = true;
+    loadedPauseSources.add(source);
+  });
 }
 
 async function loadStaffPauses(): Promise<void> {
-  if (storedPausesLoaded) {
+  if (loadedPauseSources.size === PAUSE_SOURCE_NAMES.length) {
     return;
   }
   if (!storedPausesLoad) {
-    storedPausesLoad = settleWithinStoreWait(mergeStoredPauses).finally(() => {
-      storedPausesLoad = undefined;
-    });
+    storedPausesLoad = Promise.all(PAUSE_SOURCE_NAMES.map(loadPauseSource))
+      .then(() => undefined)
+      .finally(() => {
+        storedPausesLoad = undefined;
+      });
   }
   await storedPausesLoad;
 }
@@ -171,7 +182,7 @@ export function maskChatForLog(chat: string): string {
 export function resetStaffPauses(): void {
   pauseEndsAtByChat.clear();
   ownSendExpiresAtByMessage.clear();
-  storedPausesLoaded = false;
+  loadedPauseSources.clear();
   storedPausesLoad = undefined;
   resetStateStoreWarning();
 }
