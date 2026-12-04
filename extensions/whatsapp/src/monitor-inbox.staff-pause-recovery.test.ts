@@ -9,6 +9,7 @@ import {
   type PluginHookRegistration,
 } from "openclaw/plugin-sdk/channel-test-helpers";
 import type { PluginRuntime } from "openclaw/plugin-sdk/core";
+import type { OpenAsyncKeyedStoreOptions } from "openclaw/plugin-sdk/plugin-state-runtime";
 import { createPluginStateKeyedStoreForTests } from "openclaw/plugin-sdk/plugin-state-test-runtime";
 import { setLoggerOverride } from "openclaw/plugin-sdk/runtime-env";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -453,14 +454,16 @@ describe("WhatsApp staff pause recovery", () => {
     initializeGlobalHookRunner(registry);
     const guestDecisionSettled = Promise.withResolvers<void>();
     const runtime = getWhatsAppRuntime();
-    const openKeyedStore: PluginRuntime["state"]["openKeyedStore"] = (options) => {
-      const store = runtime.state.openKeyedStore(options);
+    const openKeyedStore: PluginRuntime["state"]["openKeyedStore"] = <T>(
+      options: OpenAsyncKeyedStoreOptions,
+    ) => {
+      const store = runtime.state.openKeyedStore<T>(options);
       if (options.namespace !== "whatsapp.guest-decisions") {
         return store;
       }
       return {
         ...store,
-        registerIfAbsent: async (key, value) => {
+        registerIfAbsent: async (key: string, value: T) => {
           const registered = await store.registerIfAbsent(key, value);
           guestDecisionSettled.resolve();
           return registered;
