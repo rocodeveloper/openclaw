@@ -93,7 +93,7 @@ function runSerializedSocketSendMessage<T>(
   void queue
     .enqueue("sendMessage", async () => {
       const operation = start();
-      operation.answer.then(answer.resolve, answer.reject);
+      void operation.answer.then(answer.resolve, answer.reject);
       await operation.settled;
     })
     .catch(answer.reject);
