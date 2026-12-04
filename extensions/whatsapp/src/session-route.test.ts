@@ -45,7 +45,7 @@ describe("resolveWhatsAppOutboundSessionRoute", () => {
     });
   });
 
-  it("keys a LID target by the +<digits> peer id that stored session routes use", () => {
+  it("keys a LID target by the +<digits> peer id and sends to the LID JID", () => {
     const route = resolveWhatsAppOutboundSessionRoute({
       cfg: { session: { dmScope: "per-channel-peer" } },
       agentId: "main",
@@ -55,7 +55,8 @@ describe("resolveWhatsAppOutboundSessionRoute", () => {
     expect(route).toMatchObject({
       sessionKey: "agent:main:whatsapp:direct:+277038292303944",
       peer: { kind: "direct", id: "+277038292303944" },
-      to: "+277038292303944",
+      from: "+277038292303944",
+      to: "277038292303944@lid",
     });
   });
 
