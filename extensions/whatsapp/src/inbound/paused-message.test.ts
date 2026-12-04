@@ -58,6 +58,7 @@ describe("handOverPausedMessage", () => {
           timestampMs: 0,
         },
         skipStaleAppend: false,
+        isStaffPauseOn: () => true,
         logWarning: (message) => warnings.push(message),
       });
     }

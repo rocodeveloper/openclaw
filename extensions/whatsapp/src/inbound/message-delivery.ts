@@ -49,6 +49,7 @@ import { addWhatsAppOutboundMentionsToContent } from "./outbound-mentions.js";
 import { handOverPausedMessage } from "./paused-message.js";
 import { normalizeWhatsAppSendResult } from "./send-result.js";
 import type { WhatsAppAttachedSocketSession } from "./socket-session.js";
+import { resolveStaffPauseMinutes } from "./staff-pause.js";
 import type { WebInboundCallbackMessage } from "./types.js";
 
 const INBOUND_CLOSE_DRAIN_TIMEOUT_MS = 5_000;
@@ -155,6 +156,11 @@ export function createWhatsAppMessageDeliveryCoordinator(options: WhatsAppMessag
   });
   const normalizeInboundMessage = messageNormalizer.normalize;
   const shouldSkipRecentOutboundEcho = messageNormalizer.shouldSkipRecentOutboundEcho;
+  const isStaffPauseOn = () =>
+    resolveStaffPauseMinutes({
+      cfg: options.loadConfig?.() ?? options.cfg,
+      accountId: options.accountId,
+    }) > 0;
 
   const buildReadReceiptTarget = (
     inbound: WhatsAppNormalizedInboundMessage,
@@ -235,6 +241,19 @@ export function createWhatsAppMessageDeliveryCoordinator(options: WhatsAppMessag
   // Restart replay has no entry and re-normalizes from the persisted payload.
   type PreparedInbound = NonNullable<Awaited<ReturnType<typeof normalizeInboundMessage>>>;
   const preparedInboundByDurableId = new Map<string, Promise<PreparedInbound | null | undefined>>();
+  const normalizeUnderCurrentPauseSetting = async (
+    prepared: PreparedInbound | undefined,
+    msg: WAMessage,
+    receivedAt: number,
+  ): Promise<PreparedInbound | null> => {
+    if (prepared === undefined) {
+      return normalizeInboundMessage(msg, receivedAt);
+    }
+    if (prepared.kind !== "paused" || isStaffPauseOn()) {
+      return prepared;
+    }
+    return prepared.direction === "staff" ? null : normalizeInboundMessage(msg, receivedAt);
+  };
 
   const enqueueInboundMessage = async (
     msg: WAMessage,
@@ -448,7 +467,7 @@ export function createWhatsAppMessageDeliveryCoordinator(options: WhatsAppMessag
     if (prepared === null) {
       return "completed";
     }
-    const inbound = prepared ?? (await normalizeInboundMessage(msg, context.receivedAt));
+    const inbound = await normalizeUnderCurrentPauseSetting(prepared, msg, context.receivedAt);
     if (!inbound) {
       return "completed";
     }
@@ -458,6 +477,7 @@ export function createWhatsAppMessageDeliveryCoordinator(options: WhatsAppMessag
         message: msg.message ?? undefined,
         paused: inbound,
         skipStaleAppend: context.skipStaleAppend === true,
+        isStaffPauseOn,
         logWarning: (message) =>
           inboundLogger.warn({ message }, "whatsapp paused message handover"),
       });

@@ -21,6 +21,7 @@ export async function handOverPausedMessage(params: {
   message: proto.IMessage | undefined;
   paused: WhatsAppPausedInboundMessage;
   skipStaleAppend: boolean;
+  isStaffPauseOn: () => boolean;
   logWarning: (message: string) => void;
 }): Promise<void> {
   const { accountId } = params;
@@ -40,8 +41,11 @@ export async function handOverPausedMessage(params: {
     return;
   }
   fireAndForgetBoundedHook(
-    () =>
-      hookRunner.runPausedMessage(
+    async () => {
+      if (!params.isStaffPauseOn()) {
+        return;
+      }
+      await hookRunner.runPausedMessage(
         {
           channel: "whatsapp",
           accountId,
@@ -52,7 +56,8 @@ export async function handOverPausedMessage(params: {
           ...content,
         },
         { channelId: "whatsapp", accountId, conversationId },
-      ),
+      );
+    },
     "whatsapp: paused_message plugin hook failed",
     params.logWarning,
     HANDOVER_LIMITS,
