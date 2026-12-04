@@ -554,8 +554,10 @@ describe("WhatsApp staff pause across a gateway restart", () => {
     overflowPolicy: "reject-new" as const,
   };
   const openPauseStore = vi.fn();
+  const openedNamespaces: string[] = [];
 
   const openStateStore: PluginRuntime["state"]["openKeyedStore"] = (options) => {
+    openedNamespaces.push(options.namespace);
     if (options.namespace === pauseStoreOptions.namespace) {
       openPauseStore();
     }
@@ -567,6 +569,7 @@ describe("WhatsApp staff pause across a gateway restart", () => {
 
   beforeEach(() => {
     openPauseStore.mockReset();
+    openedNamespaces.length = 0;
     const runtime = getWhatsAppRuntime();
     setWhatsAppRuntime({
       ...runtime,
@@ -608,19 +611,19 @@ describe("WhatsApp staff pause across a gateway restart", () => {
     expect(await sendersAnsweredAt(startMs + 30 * 60_000, "after-end")).toEqual(["+888", "+999"]);
   });
 
-  it("answers guests without opening the pause store when the pause is off after the restart", async () => {
+  it("answers guests and decides staff messages without opening any state store when the pause is off after the restart", async () => {
     const startMs = freezeClock();
     configureStaffPause(30);
     await sendStaffMessage("staff-before-off", startMs);
-    const opensWhileOn = openPauseStore.mock.calls.length;
+    const opensWhileOn = openedNamespaces.length;
 
     await restartGateway();
     configureStaffPause(0);
     await sendStaffMessage("staff-while-off", startMs);
 
     expect(await sendersAnsweredAt(startMs + 60_000, "while-off")).toEqual(["+888", "+999"]);
-    expect(opensWhileOn).toBe(2);
-    expect(openPauseStore.mock.calls.length).toBe(opensWhileOn);
+    expect(openedNamespaces.slice(0, opensWhileOn)).toContain("whatsapp.staff-pauses");
+    expect(openedNamespaces.slice(opensWhileOn)).toEqual([]);
   });
 
   it("restores the pause from the stored staff decision while the pause store fails, and reads the pause store again for the next message", async () => {
