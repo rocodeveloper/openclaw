@@ -129,17 +129,25 @@ describe("web outbound", () => {
 
   it("delivers an image without alt text instead of reporting an unsent success", async () => {
     await expect(
-      sendMessageWhatsApp("+1555", "![](https://example.com/diagram.png)", {
+      sendMessageWhatsApp("+441134960555", "![](https://example.com/diagram.png)", {
         verbose: false,
         cfg: WHATSAPP_TEST_CFG,
       }),
-    ).resolves.toEqual({ messageId: "msg123", toJid: "1555@s.whatsapp.net" });
+    ).resolves.toEqual({ messageId: "msg123", toJid: "441134960555@s.whatsapp.net" });
     expect(sendMessage).toHaveBeenCalledExactlyOnceWith(
-      "+1555",
+      "+441134960555",
       "![](https://example.com/diagram.png)",
       undefined,
       undefined,
     );
+  });
+
+  it("refuses a phone that is not E.164 before it touches the socket", async () => {
+    await expect(
+      sendMessageWhatsApp("+0001134960123", "hello", { verbose: false, cfg: WHATSAPP_TEST_CFG }),
+    ).rejects.toThrow("WhatsApp target is not an E.164 phone number");
+    expect(sendComposingTo).not.toHaveBeenCalled();
+    expect(sendMessage).not.toHaveBeenCalled();
   });
 
   it("rejects provider-unaccepted voice sends without synthetic delivery progress", async () => {
@@ -156,7 +164,7 @@ describe("web outbound", () => {
     });
     const onDeliveryResult = vi.fn();
     await expect(
-      sendMessageWhatsApp("+1555", "hello", {
+      sendMessageWhatsApp("+441134960555", "hello", {
         verbose: false,
         cfg: WHATSAPP_TEST_CFG,
         mediaUrl: "/tmp/voice.ogg",
@@ -171,15 +179,15 @@ describe("web outbound", () => {
     sendComposingTo.mockRejectedValueOnce(new Error("presence update unavailable"));
 
     await expect(
-      sendMessageWhatsApp("+1555", "hi", { verbose: false, cfg: WHATSAPP_TEST_CFG }),
-    ).resolves.toEqual({ messageId: "msg123", toJid: "1555@s.whatsapp.net" });
-    expect(sendComposingTo).toHaveBeenCalledWith("+1555");
-    expect(sendMessage).toHaveBeenCalledWith("+1555", "hi", undefined, undefined);
+      sendMessageWhatsApp("+441134960555", "hi", { verbose: false, cfg: WHATSAPP_TEST_CFG }),
+    ).resolves.toEqual({ messageId: "msg123", toJid: "441134960555@s.whatsapp.net" });
+    expect(sendComposingTo).toHaveBeenCalledWith("+441134960555");
+    expect(sendMessage).toHaveBeenCalledWith("+441134960555", "hi", undefined, undefined);
   });
 
   it("re-chunks after WhatsApp marker expansion", async () => {
     const onDeliveryResult = vi.fn();
-    await sendMessageWhatsApp("+1555", Array.from({ length: 8 }, () => "`x`").join(" "), {
+    await sendMessageWhatsApp("+441134960555", Array.from({ length: 8 }, () => "`x`").join(" "), {
       verbose: false,
       cfg: { channels: { whatsapp: { textChunkLimit: 20 } } },
       onDeliveryResult,
@@ -207,13 +215,13 @@ describe("web outbound", () => {
     });
 
     await expect(
-      sendMessageWhatsApp("+1555", "hi", {
+      sendMessageWhatsApp("+441134960555", "hi", {
         verbose: false,
         cfg: WHATSAPP_TEST_CFG,
       }),
     ).rejects.toThrow("WhatsApp reachout timelock is active");
 
-    expect(assertSendReady).toHaveBeenCalledWith("+1555");
+    expect(assertSendReady).toHaveBeenCalledWith("+441134960555");
     expect(sendComposingTo).not.toHaveBeenCalled();
     expect(sendMessage).not.toHaveBeenCalled();
   });
@@ -232,7 +240,7 @@ describe("web outbound", () => {
       providerAccepted: true,
     });
 
-    const result = await sendMessageWhatsApp("+1555", "hi", {
+    const result = await sendMessageWhatsApp("+441134960555", "hi", {
       verbose: false,
       cfg: WHATSAPP_TEST_CFG,
     });
@@ -244,24 +252,29 @@ describe("web outbound", () => {
   });
 
   it("preserves intentional indentation when the caller opts out of transport trimming", async () => {
-    await sendMessageWhatsApp("+1555", "    indented", {
+    await sendMessageWhatsApp("+441134960555", "    indented", {
       verbose: false,
       cfg: WHATSAPP_TEST_CFG,
       preserveLeadingWhitespace: true,
     });
 
-    expect(sendMessage).toHaveBeenLastCalledWith("+1555", "    indented", undefined, undefined);
+    expect(sendMessage).toHaveBeenLastCalledWith(
+      "+441134960555",
+      "    indented",
+      undefined,
+      undefined,
+    );
   });
 
   it("skips whitespace-only text sends without media", async () => {
-    const result = await sendMessageWhatsApp("+1555", "\n \t", {
+    const result = await sendMessageWhatsApp("+441134960555", "\n \t", {
       verbose: false,
       cfg: WHATSAPP_TEST_CFG,
     });
 
     expect(result).toEqual({
       messageId: "",
-      toJid: "1555@s.whatsapp.net",
+      toJid: "441134960555@s.whatsapp.net",
     });
     expect(sendComposingTo).not.toHaveBeenCalled();
     expect(sendMessage).not.toHaveBeenCalled();
@@ -280,18 +293,18 @@ describe("web outbound", () => {
     });
 
     await expect(
-      sendTypingWhatsApp("+1555", {
+      sendTypingWhatsApp("+441134960555", {
         cfg: WHATSAPP_TEST_CFG,
       }),
     ).rejects.toThrow("WhatsApp reachout timelock is active");
 
-    expect(assertSendReady).toHaveBeenCalledWith("+1555");
+    expect(assertSendReady).toHaveBeenCalledWith("+441134960555");
     expect(sendComposingTo).not.toHaveBeenCalled();
   });
 
   it("throws a helpful error when no active listener exists", async () => {
     hoisted.controllerListeners.clear();
-    const error = await sendMessageWhatsApp("+1555", "hi", {
+    const error = await sendMessageWhatsApp("+441134960555", "hi", {
       verbose: false,
       cfg: WHATSAPP_TEST_CFG,
       accountId: "work",
@@ -310,7 +323,7 @@ describe("web outbound", () => {
     sendMessage.mockRejectedValueOnce({ error: { message: "connection closed" } });
 
     await expect(
-      sendMessageWhatsApp("+1555", "hi", { verbose: false, cfg: WHATSAPP_TEST_CFG }),
+      sendMessageWhatsApp("+441134960555", "hi", { verbose: false, cfg: WHATSAPP_TEST_CFG }),
     ).rejects.toEqual({ error: { message: "connection closed" } });
     expect(sendMessage).toHaveBeenCalledTimes(1);
   });
@@ -322,13 +335,13 @@ describe("web outbound", () => {
       contentType: "video/mp4",
       kind: "video",
     });
-    await sendMessageWhatsApp("+1555", "gif", {
+    await sendMessageWhatsApp("+441134960555", "gif", {
       verbose: false,
       cfg: WHATSAPP_TEST_CFG,
       mediaUrl: "/tmp/anim.mp4",
       gifPlayback: true,
     });
-    expect(sendMessage).toHaveBeenLastCalledWith("+1555", "gif", buf, "video/mp4", {
+    expect(sendMessage).toHaveBeenLastCalledWith("+441134960555", "gif", buf, "video/mp4", {
       gifPlayback: true,
     });
   });
@@ -342,7 +355,7 @@ describe("web outbound", () => {
       kind: "document",
       fileName: "blob",
     });
-    await sendWhatsAppUploadFile("+1555", "attachment", {
+    await sendWhatsAppUploadFile("+441134960555", "attachment", {
       verbose: false,
       cfg: WHATSAPP_TEST_CFG,
       mediaUrl: "https://example.com/blob",
@@ -357,10 +370,16 @@ describe("web outbound", () => {
       readFile: mediaReadFile,
       hostReadCapability: true,
     });
-    expect(sendMessage).toHaveBeenLastCalledWith("+1555", "attachment", buffer, "image/png", {
-      asDocument: true,
-      fileName: "Receipt.png",
-    });
+    expect(sendMessage).toHaveBeenLastCalledWith(
+      "+441134960555",
+      "attachment",
+      buffer,
+      "image/png",
+      {
+        asDocument: true,
+        fileName: "Receipt.png",
+      },
+    );
   });
 
   it("uses explicit upload MIME metadata to deliver a remote PDF as a document", async () => {
@@ -371,21 +390,27 @@ describe("web outbound", () => {
       kind: "document",
       fileName: "download.bin",
     });
-    await sendWhatsAppUploadFile("+1555", "attachment", {
+    await sendWhatsAppUploadFile("+441134960555", "attachment", {
       verbose: false,
       cfg: WHATSAPP_TEST_CFG,
       mediaUrl: "https://example.com/opaque-document",
       contentType: "application/pdf",
       fileName: "report.pdf",
     });
-    expect(sendMessage).toHaveBeenLastCalledWith("+1555", "attachment", buffer, "application/pdf", {
-      fileName: "report.pdf",
-    });
+    expect(sendMessage).toHaveBeenLastCalledWith(
+      "+441134960555",
+      "attachment",
+      buffer,
+      "application/pdf",
+      {
+        fileName: "report.pdf",
+      },
+    );
   });
 
   it("keeps explicit document delivery for prehydrated video payloads", async () => {
     const buf = Buffer.from("visual-as-document");
-    await sendMessageWhatsApp("+1555", "doc", {
+    await sendMessageWhatsApp("+441134960555", "doc", {
       verbose: false,
       cfg: WHATSAPP_TEST_CFG,
       mediaPayload: {
@@ -395,7 +420,7 @@ describe("web outbound", () => {
         kind: "document",
       },
     });
-    expect(sendMessage).toHaveBeenLastCalledWith("+1555", "doc", buf, "video/mp4", {
+    expect(sendMessage).toHaveBeenLastCalledWith("+441134960555", "doc", buf, "video/mp4", {
       asDocument: true,
       fileName: "clip.mp4",
     });
@@ -408,12 +433,12 @@ describe("web outbound", () => {
       contentType: "application/pdf",
       kind: "document",
     });
-    await sendMessageWhatsApp("+1555", "doc", {
+    await sendMessageWhatsApp("+441134960555", "doc", {
       verbose: false,
       cfg: WHATSAPP_TEST_CFG,
       mediaUrl: "media://generated",
     });
-    expect(sendMessage).toHaveBeenLastCalledWith("+1555", "doc", buf, "application/pdf", {
+    expect(sendMessage).toHaveBeenLastCalledWith("+441134960555", "doc", buf, "application/pdf", {
       fileName: "file.pdf",
     });
   });
@@ -426,13 +451,13 @@ describe("web outbound", () => {
       kind: "video",
       fileName: "clip.mp4",
     });
-    await sendMessageWhatsApp("+1555", "watch", {
+    await sendMessageWhatsApp("+441134960555", "watch", {
       verbose: false,
       cfg: WHATSAPP_TEST_CFG,
       mediaUrl: "/tmp/clip.mp4",
       forceDocument: true,
     });
-    expect(sendMessage).toHaveBeenLastCalledWith("+1555", "watch", buf, "video/mp4", {
+    expect(sendMessage).toHaveBeenLastCalledWith("+441134960555", "watch", buf, "video/mp4", {
       asDocument: true,
       fileName: "clip.mp4",
     });
@@ -464,7 +489,7 @@ describe("web outbound", () => {
       },
     } as OpenClawConfig;
 
-    await sendMessageWhatsApp("+1555", "pic", {
+    await sendMessageWhatsApp("+441134960555", "pic", {
       verbose: false,
       accountId: "work",
       cfg,
@@ -490,7 +515,7 @@ describe("web outbound", () => {
 
     await expect(
       sendPollWhatsApp(
-        "+1555",
+        "+441134960555",
         { question: "Lunch?", options: ["Pizza", "Sushi"] },
         { verbose: false, cfg: WHATSAPP_TEST_CFG },
       ),
@@ -513,13 +538,13 @@ describe("web outbound", () => {
 
     await expect(
       sendPollWhatsApp(
-        "+1555",
+        "+441134960555",
         { question: "Lunch?", options: ["Pizza", "Sushi"] },
         { verbose: false, cfg: WHATSAPP_TEST_CFG },
       ),
     ).rejects.toThrow("WhatsApp reachout timelock is active");
 
-    expect(assertSendReady).toHaveBeenCalledWith("+1555");
+    expect(assertSendReady).toHaveBeenCalledWith("+441134960555");
     expect(sendPoll).not.toHaveBeenCalled();
   });
 
@@ -528,13 +553,13 @@ describe("web outbound", () => {
     setLoggerOverride({ level: "trace", file: logPath });
 
     await sendPollWhatsApp(
-      "+1555",
+      "+441134960555",
       { question: "Lunch?", options: ["Pizza", "Sushi"], maxSelections: 1 },
       { verbose: false, cfg: WHATSAPP_TEST_CFG },
     );
 
-    const redactedTarget = redactIdentifier("+1555");
-    const redactedJid = redactIdentifier("1555@s.whatsapp.net");
+    const redactedTarget = redactIdentifier("+441134960555");
+    const redactedJid = redactIdentifier("441134960555@s.whatsapp.net");
     let content = "";
     // The async file transport's flush promise is not exposed through the plugin SDK.
     try {
@@ -558,19 +583,19 @@ describe("web outbound", () => {
     expect(content).toContain(redactedJid);
     expect(content).toContain("sent poll");
 
-    expect(content).not.toContain(`"to":"+1555"`);
-    expect(content).not.toContain(`"jid":"1555@s.whatsapp.net"`);
+    expect(content).not.toContain(`"to":"+441134960555"`);
+    expect(content).not.toContain(`"jid":"441134960555@s.whatsapp.net"`);
     expect(content).not.toContain("Lunch?");
   });
 
   it("sends reactions via active listener", async () => {
-    await sendReactionWhatsApp("1555@s.whatsapp.net", "msg123", "✅", {
+    await sendReactionWhatsApp("441134960555@s.whatsapp.net", "msg123", "✅", {
       verbose: false,
       cfg: WHATSAPP_TEST_CFG,
       fromMe: false,
     });
     expect(sendReaction).toHaveBeenCalledWith(
-      "1555@s.whatsapp.net",
+      "441134960555@s.whatsapp.net",
       "msg123",
       "✅",
       false,

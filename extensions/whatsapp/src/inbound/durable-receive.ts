@@ -16,6 +16,11 @@ import {
 
 const WHATSAPP_DURABLE_INBOUND_PAYLOAD_VERSION = 1;
 
+export const WHATSAPP_COMPLETED_INBOUND_RETENTION = {
+  ttlMs: 7 * 24 * 60 * 60 * 1_000,
+  maxEntries: 5_000,
+};
+
 export type WhatsAppReadReceiptTarget = {
   remoteJid: string;
   id: string;
@@ -134,8 +139,8 @@ export function createWhatsAppIngressMonitor(params: {
     deliver: (admission, lifecycle) => params.dispatch(admission, lifecycle),
     pollIntervalMs: params.pollIntervalMs,
     retention: {
-      completedTtlMs: 7 * 24 * 60 * 60 * 1_000,
-      completedMaxEntries: 5_000,
+      completedTtlMs: WHATSAPP_COMPLETED_INBOUND_RETENTION.ttlMs,
+      completedMaxEntries: WHATSAPP_COMPLETED_INBOUND_RETENTION.maxEntries,
       failedMaxEntries: 450,
     },
     drain: {

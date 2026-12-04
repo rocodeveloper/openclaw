@@ -272,7 +272,7 @@ Scope the opt-in to one account under `channels.whatsapp.accounts.<id>.pluginHoo
     | `open` | Requires `allowFrom` to include `"*"` |
     | `disabled` | Block all DMs |
 
-    `allowFrom` accepts E.164-style numbers (normalized internally). It is a DM sender access-control list only — it does not gate explicit outbound sends to group JIDs or `@newsletter` channel JIDs.
+    `allowFrom` accepts E.164-style numbers (normalized internally). Inbound access control compares the digits of each entry with the number of the sender. For outbound sends, an entry that is neither a valid E.164 number (7 to 15 digits, no leading 0) nor a LID JID (`<digits>@lid`) is ignored, and a list that holds only ignored entries refuses every phone and LID target. An outbound send to a phone or phone JID that is not valid E.164, or that contains letters or other characters than digits, spaces, `+`, `-`, `.` and parentheses, fails before it reaches WhatsApp. LID targets (`<digits>@lid`) stay LID targets and skip the E.164 check. They pass the outbound allowFrom check only when allowFrom is empty, holds "*", or lists the same `<digits>@lid`. `allowFrom` is a DM sender access-control list only — it does not gate explicit outbound sends to group JIDs or `@newsletter` channel JIDs.
 
     Multi-account override: `channels.whatsapp.accounts.<id>.dmPolicy` (and `.allowFrom`) take precedence over channel-level defaults for that account.
 
@@ -588,6 +588,8 @@ openclaw channels status
     Symptom: linked account with repeated disconnects or reconnect attempts.
 
     Quiet accounts can stay connected past the normal message timeout; the watchdog restarts only when WhatsApp Web transport activity stops, the socket closes, or application-level activity stays silent beyond the longer safety window (see Runtime model above).
+
+    Each new socket advertises the WhatsApp Web version that web.whatsapp.com serves (10 second lookup; on failure it uses the Baileys version and logs a warning). If WhatsApp still rejects the client version with status 405, the channel keeps retrying every five minutes after the reconnect attempt budget instead of stopping. A logout (401) or a session conflict (440) still stops the channel.
 
     Fix:
 

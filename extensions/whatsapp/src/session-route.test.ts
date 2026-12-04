@@ -45,6 +45,21 @@ describe("resolveWhatsAppOutboundSessionRoute", () => {
     });
   });
 
+  it("keys a LID target by the +<digits> peer id and sends to the LID JID", () => {
+    const route = resolveWhatsAppOutboundSessionRoute({
+      cfg: { session: { dmScope: "per-channel-peer" } },
+      agentId: "main",
+      target: "277038292303944@lid",
+    });
+
+    expect(route).toMatchObject({
+      sessionKey: "agent:main:whatsapp:direct:+277038292303944",
+      peer: { kind: "direct", id: "+277038292303944" },
+      from: "+277038292303944",
+      to: "277038292303944@lid",
+    });
+  });
+
   it("uses the inbound account suffix for named-account groups", () => {
     const route = resolveWhatsAppOutboundSessionRoute({
       cfg: {},

@@ -1,8 +1,5 @@
 import type { proto, WAMessage, WASocket } from "baileys";
-import {
-  formatInboundMediaUnavailableText,
-  formatLocationText,
-} from "openclaw/plugin-sdk/channel-inbound";
+import { formatInboundMediaUnavailableText } from "openclaw/plugin-sdk/channel-inbound";
 import { createSubsystemLogger, redactToolPayloadText } from "openclaw/plugin-sdk/logging-core";
 import { truncateUtf16Safe } from "openclaw/plugin-sdk/text-utility-runtime";
 import { getStatusCode } from "../session-errors.js";
@@ -10,10 +7,8 @@ import {
   describeReplyContext,
   extractContactContext,
   extractExternalAdReplyContext,
-  extractLocationData,
-  extractMediaKind,
+  extractInboundContent,
   extractMentionedJids,
-  extractText,
   projectWhatsAppInboundMessage,
 } from "./extract.js";
 import { resolveInboundMediaMimetype } from "./media-mimetype.js";
@@ -78,15 +73,11 @@ export async function enrichWhatsAppInboundMessage(params: {
 }) {
   const { msg, sock } = params;
   const messageProjection = projectWhatsAppInboundMessage(msg.message ?? undefined);
-  const location = extractLocationData(messageProjection);
-  const locationText = location ? formatLocationText(location) : undefined;
+  const content = extractInboundContent(messageProjection);
+  const { location } = content;
+  let { body, mediaKind } = content;
   const contactContext = extractContactContext(messageProjection);
   const externalAdReplyContext = extractExternalAdReplyContext(messageProjection);
-  let mediaKind = extractMediaKind(messageProjection);
-  let body = extractText(messageProjection);
-  if (locationText) {
-    body = [body, locationText].filter(Boolean).join("\n").trim();
-  }
   if (!body && !mediaKind) {
     return null;
   }

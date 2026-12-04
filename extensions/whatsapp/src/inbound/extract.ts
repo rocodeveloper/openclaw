@@ -369,6 +369,19 @@ export function extractLocationData(
   return null;
 }
 
+export function extractInboundContent(source: WhatsAppInboundMessageSource): {
+  body: string | undefined;
+  location: NormalizedLocation | null;
+  mediaKind: ReturnType<typeof extractMediaKind>;
+} {
+  const location = extractLocationData(source);
+  const text = extractText(source);
+  const body = location
+    ? [text, formatLocationText(location)].filter(Boolean).join("\n").trim()
+    : text;
+  return { body, location, mediaKind: extractMediaKind(source) };
+}
+
 export function describeReplyContext(
   source: WhatsAppInboundMessageSource,
 ): WhatsAppReplyContext | null {

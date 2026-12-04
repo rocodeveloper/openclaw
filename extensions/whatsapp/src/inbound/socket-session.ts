@@ -47,6 +47,7 @@ import {
   closeInboundMonitorSocket,
   type WhatsAppSocketListen,
 } from "./lifecycle.js";
+import { rememberStoredOutboundMessage } from "./message-records.js";
 import { DisconnectReason } from "./runtime-api.js";
 import type { WebListenerCloseReason } from "./types.js";
 
@@ -65,6 +66,7 @@ type SocketSessionOptions = {
   disconnectRetryPolicy?: ReconnectPolicy;
   disconnectRetryAbortSignal?: AbortSignal;
   recentMessageKeys?: WhatsAppBaileysMessageCache;
+  isStaffPauseOn?: () => boolean;
   logVerbose: (message: string) => void;
   logConnectionError: (error: unknown) => void;
 };
@@ -343,10 +345,12 @@ export async function createWhatsAppAttachedSocketSession(options: SocketSession
   ) => {
     // One logical send keeps its identity even if an ambiguous failure changes sockets.
     // Baileys treats an empty caller ID as missing, so pin that fallback before retrying.
-    const trackedOptions: MiscMessageGenerationOptions = {
-      ...sendOptions,
-      messageId: sendOptions?.messageId || generateMessageIDV2(getCurrentSock()?.user?.id),
-    };
+    const messageId = sendOptions?.messageId || generateMessageIDV2(getCurrentSock()?.user?.id);
+    const trackedOptions: MiscMessageGenerationOptions = { ...sendOptions, messageId };
+    rememberRecentOutboundMessage({ accountId: options.accountId, remoteJid: jid, messageId });
+    if (options.isStaffPauseOn?.()) {
+      await rememberStoredOutboundMessage({ accountId: options.accountId, messageId });
+    }
     let lastError: unknown = new Error(RECONNECT_IN_PROGRESS_ERROR);
     let lateSend: ReturnType<typeof trackLateAcceptedSend> | undefined;
     for (let attempt = 1; ; attempt += 1) {

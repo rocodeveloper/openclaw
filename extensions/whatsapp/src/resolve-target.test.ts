@@ -48,9 +48,9 @@ describe("normalizeWhatsAppTarget", () => {
     expect(normalizeWhatsAppTarget("41796666864@s.whatsapp.net")).toBe("+41796666864");
   });
 
-  it("normalizes LID JIDs to E.164", () => {
-    expect(normalizeWhatsAppTarget("123456789@lid")).toBe("+123456789");
-    expect(normalizeWhatsAppTarget("123456789@LID")).toBe("+123456789");
+  it("keeps LID JIDs as LID targets", () => {
+    expect(normalizeWhatsAppTarget("123456789@lid")).toBe("123456789@lid");
+    expect(normalizeWhatsAppTarget("123456789@LID")).toBe("123456789@lid");
   });
 
   it("rejects invalid targets", () => {
@@ -73,7 +73,7 @@ describe("normalizeWhatsAppTarget", () => {
   });
 
   it("handles repeated prefixes", () => {
-    expect(normalizeWhatsAppTarget("whatsapp:whatsapp:+1555")).toBe("+1555");
+    expect(normalizeWhatsAppTarget("whatsapp:whatsapp:+441134960123")).toBe("+441134960123");
     expect(normalizeWhatsAppTarget("group:group:120@g.us")).toBeNull();
   });
 });
@@ -124,8 +124,13 @@ describe("normalizeWhatsAppMessagingTarget", () => {
 describe("normalizeWhatsAppAllowFromEntries", () => {
   it("normalizes prefixed numbers and preserves the wildcard", () => {
     expect(
-      normalizeWhatsAppAllowFromEntries([" whatsapp:+49123 ", "*", "49124@s.whatsapp.net"]),
-    ).toEqual(["49123", "*", "49124"]);
+      normalizeWhatsAppAllowFromEntries([
+        " whatsapp:+441134960123 ",
+        "*",
+        "441134960124@s.whatsapp.net",
+        "277038292303944@lid",
+      ]),
+    ).toEqual(["441134960123", "*", "441134960124", "277038292303944"]);
   });
 
   it("deduplicates entries after WhatsApp target normalization", () => {

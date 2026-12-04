@@ -606,6 +606,9 @@ vi.mock("./session.runtime.js", () => {
     created.lastSocket;
   return {
     ...created.mod,
+    fetchLatestWaWebVersion: vi
+      .fn<typeof import("baileys").fetchLatestWaWebVersion>()
+      .mockResolvedValue({ version: [1, 2, 3], isLatest: true }),
   };
 });
 
@@ -663,6 +666,10 @@ export function resetBaileysMocks() {
     current: fetchLatestBaileysVersion,
     implementation: fetchLatestBaileysVersionImpl,
   });
+
+  vi.mocked(baileys.fetchLatestWaWebVersion)
+    .mockReset()
+    .mockResolvedValue({ version: [1, 2, 3], isLatest: true });
 
   const makeCacheableSignalKeyStore = vi.mocked(baileys.makeCacheableSignalKeyStore);
   const makeCacheableSignalKeyStoreImpl: typeof baileys.makeCacheableSignalKeyStore = (...args) =>

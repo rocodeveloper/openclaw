@@ -78,18 +78,26 @@ export function resolveWhatsAppSocketOperationTimeoutMs(timeoutMs: number): numb
   return resolveTimerTimeoutMs(timeoutMs, DEFAULT_WHATSAPP_SOCKET_TIMING.defaultQueryTimeoutMs);
 }
 
+type BoundedSocketOperation<T> = { answer: Promise<T>; settled: Promise<unknown> };
+
 function runSerializedSocketSendMessage<T>(
   sock: WhatsAppSocketOperationAdapter,
-  run: () => Promise<T>,
+  start: () => BoundedSocketOperation<T>,
 ): Promise<T> {
-  // Adapter instances are short-lived, so key the FIFO by the raw socket. A
-  // bounded send releases the queue after timeout to avoid wedging later work.
   let queue = socketSendMessageQueues.get(sock);
   if (!queue) {
     queue = new KeyedAsyncQueue();
     socketSendMessageQueues.set(sock, queue);
   }
-  return queue.enqueue("sendMessage", run);
+  const answer = Promise.withResolvers<T>();
+  void queue
+    .enqueue("sendMessage", async () => {
+      const operation = start();
+      void operation.answer.then(answer.resolve, answer.reject);
+      await operation.settled;
+    })
+    .catch(answer.reject);
+  return answer.promise;
 }
 
 export async function withWhatsAppSocketOperationTimeout<T>(
@@ -122,7 +130,7 @@ export function createWhatsAppSocketOperationTimeoutAdapter(
     onTimeout?: (promise: Promise<T>) => void,
   ) => {
     const effect = captureEffectAuthority();
-    const run = () => {
+    const start = (): BoundedSocketOperation<T> => {
       let active = true;
       const promise = effect.initiate(() => {
         if (!active) {
@@ -131,12 +139,20 @@ export function createWhatsAppSocketOperationTimeoutAdapter(
         hooks?.assertCurrent?.();
         return send();
       });
-      return withWhatsAppSocketOperationTimeout(operation, promise, operationTimeoutMs, () => {
-        active = false;
-        onTimeout?.(promise);
-      });
+      const answer = withWhatsAppSocketOperationTimeout(
+        operation,
+        promise,
+        operationTimeoutMs,
+        () => {
+          active = false;
+          onTimeout?.(promise);
+        },
+      );
+      return { answer, settled: promise.catch(() => undefined) };
     };
-    return operation === "sendMessage" ? runSerializedSocketSendMessage(sock, run) : run();
+    return operation === "sendMessage"
+      ? runSerializedSocketSendMessage(sock, start)
+      : start().answer;
   };
   return {
     sendMessage: (jid, content, options) =>

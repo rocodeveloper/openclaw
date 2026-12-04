@@ -351,12 +351,12 @@ describe("whatsappOutboundBase", () => {
 
   it("keeps concurrent same-id replies isolated by target and account", async () => {
     const replyToId = "reply-concurrent";
-    cacheInboundMessageMeta("account-a", "11111@s.whatsapp.net", replyToId, {
-      participant: "11111@s.whatsapp.net",
+    cacheInboundMessageMeta("account-a", "441134960111@s.whatsapp.net", replyToId, {
+      participant: "441134960111@s.whatsapp.net",
       body: "account a body",
     });
-    cacheInboundMessageMeta("account-b", "22222@s.whatsapp.net", replyToId, {
-      participant: "22222@s.whatsapp.net",
+    cacheInboundMessageMeta("account-b", "441134960222@s.whatsapp.net", replyToId, {
+      participant: "441134960222@s.whatsapp.net",
       body: "account b body",
     });
     const sendMessageWhatsApp = vi.fn<typeof sendMessage>(async (to) => ({
@@ -368,7 +368,7 @@ describe("whatsappOutboundBase", () => {
     await Promise.all([
       outbound.sendText!({
         cfg: {} as never,
-        to: "whatsapp:+11111",
+        to: "whatsapp:+441134960111",
         text: "reply a",
         accountId: "account-a",
         deps: { sendWhatsApp: sendMessageWhatsApp },
@@ -376,7 +376,7 @@ describe("whatsappOutboundBase", () => {
       }),
       outbound.sendText!({
         cfg: {} as never,
-        to: "whatsapp:+22222",
+        to: "whatsapp:+441134960222",
         text: "reply b",
         accountId: "account-b",
         deps: { sendWhatsApp: sendMessageWhatsApp },
@@ -394,9 +394,9 @@ describe("whatsappOutboundBase", () => {
           text: "reply a",
           quotedMessageKey: {
             id: replyToId,
-            remoteJid: "11111@s.whatsapp.net",
+            remoteJid: "441134960111@s.whatsapp.net",
             fromMe: false,
-            participant: "11111@s.whatsapp.net",
+            participant: "441134960111@s.whatsapp.net",
             messageText: "account a body",
           },
         },
@@ -404,9 +404,9 @@ describe("whatsappOutboundBase", () => {
           text: "reply b",
           quotedMessageKey: {
             id: replyToId,
-            remoteJid: "22222@s.whatsapp.net",
+            remoteJid: "441134960222@s.whatsapp.net",
             fromMe: false,
-            participant: "22222@s.whatsapp.net",
+            participant: "441134960222@s.whatsapp.net",
             messageText: "account b body",
           },
         },

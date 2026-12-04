@@ -7,6 +7,9 @@ const WHATSAPP_LEGACY_USER_JID_RE = /^(\d+)@c\.us$/i;
 const WHATSAPP_LID_RE = /^(\d+)@lid$/i;
 const NON_WHATSAPP_PROVIDER_PREFIX_RE = /^[a-z][a-z0-9-]*:/i;
 const WHATSAPP_NEWSLETTER_JID_RE = /^([0-9]+)@newsletter$/i;
+const E164_PHONE_RE = /^\+[1-9]\d{6,14}$/;
+const CANONICAL_PEER_ID_RE = /^\+\d+$/;
+const PHONE_INPUT_RE = /^\+?[\d\s().-]+$/;
 
 function stripWhatsAppTargetPrefixes(value: string): string {
   let candidate = value.trim();
@@ -33,6 +36,19 @@ export function isWhatsAppNewsletterJid(value: string): boolean {
   return WHATSAPP_NEWSLETTER_JID_RE.test(candidate);
 }
 
+export function isWhatsAppE164Phone(value: string): boolean {
+  return E164_PHONE_RE.test(value);
+}
+
+export function parseWhatsAppE164Phone(value: string): string | null {
+  const trimmed = value.trim();
+  if (!PHONE_INPUT_RE.test(trimmed)) {
+    return null;
+  }
+  const normalized = normalizeE164(trimmed);
+  return isWhatsAppE164Phone(normalized) ? normalized : null;
+}
+
 export function isWhatsAppUserTarget(value: string): boolean {
   return extractUserJidPhone(stripWhatsAppTargetPrefixes(value)) !== null;
 }
@@ -46,6 +62,21 @@ function extractUserJidPhone(jid: string): string | null {
 }
 
 export function normalizeWhatsAppTarget(value: string): string | null {
+  return normalizeWhatsAppTargetWithLidForm(value, (lid) => `${lid}@lid`);
+}
+
+export function normalizeWhatsAppPeerId(value: string): string | null {
+  const candidate = stripWhatsAppTargetPrefixes(value);
+  if (CANONICAL_PEER_ID_RE.test(candidate)) {
+    return candidate;
+  }
+  return normalizeWhatsAppTargetWithLidForm(candidate, (lid) => `+${lid}`);
+}
+
+function normalizeWhatsAppTargetWithLidForm(
+  value: string,
+  formatLid: (lid: string) => string,
+): string | null {
   const candidate = stripWhatsAppTargetPrefixes(value);
   if (!candidate) {
     return null;
@@ -58,10 +89,13 @@ export function normalizeWhatsAppTarget(value: string): string | null {
   if (newsletterMatch) {
     return `${newsletterMatch[1]}@newsletter`;
   }
+  const lid = candidate.match(WHATSAPP_LID_RE)?.[1];
+  if (lid) {
+    return formatLid(lid);
+  }
   const phone = extractUserJidPhone(candidate);
   if (phone) {
-    const normalized = normalizeE164(phone);
-    return normalized.length > 1 ? normalized : null;
+    return parseWhatsAppE164Phone(phone);
   }
   if (candidate.includes("@")) {
     return null;
@@ -69,8 +103,7 @@ export function normalizeWhatsAppTarget(value: string): string | null {
   if (NON_WHATSAPP_PROVIDER_PREFIX_RE.test(candidate)) {
     return null;
   }
-  const normalized = normalizeE164(candidate);
-  return normalized.length > 1 ? normalized : null;
+  return parseWhatsAppE164Phone(candidate);
 }
 
 export function normalizeWhatsAppMessagingTarget(raw: string): string | undefined {
@@ -94,7 +127,7 @@ export function normalizeWhatsAppAllowFromEntry(entry: string): string | null {
   if (!normalized) {
     return null;
   }
-  return normalized.startsWith("+") ? normalized.slice(1) : normalized;
+  return normalized.replace(/^\+/, "").replace(/@lid$/, "");
 }
 
 export function looksLikeWhatsAppTargetId(raw: string): boolean {

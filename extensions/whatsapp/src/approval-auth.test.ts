@@ -32,6 +32,34 @@ describe("whatsappApprovalAuth", () => {
     });
   });
 
+  it.each([
+    { lid: "277038292303944@lid", approverId: "+277038292303944" },
+    { lid: "12345@lid", approverId: "+12345" },
+  ])(
+    "authorizes the LID sender $lid listed by its approver id $approverId",
+    ({ lid, approverId }) => {
+      const cfg = { channels: { whatsapp: { allowFrom: [approverId] } } };
+
+      expect(getWhatsAppApprovalApprovers({ cfg })).toEqual([approverId]);
+      expect(
+        whatsappApprovalAuth.authorizeActorAction({
+          cfg,
+          senderId: lid,
+          action: "approve",
+          approvalKind: "exec",
+        }),
+      ).toEqual({ authorized: true });
+      expect(
+        whatsappApprovalAuth.authorizeActorAction({
+          cfg,
+          senderId: "67890@lid",
+          action: "approve",
+          approvalKind: "exec",
+        }),
+      ).toMatchObject({ authorized: false });
+    },
+  );
+
   it("does not treat defaultTo as an explicit approval approver", () => {
     expect(
       getWhatsAppApprovalApprovers({

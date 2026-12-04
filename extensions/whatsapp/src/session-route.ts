@@ -3,11 +3,12 @@ import {
   type ChannelOutboundSessionRouteParams,
 } from "openclaw/plugin-sdk/core";
 import { resolveWhatsAppGroupSessionKey } from "./group-session-key.js";
-import { normalizeWhatsAppTarget } from "./normalize-target.js";
+import { normalizeWhatsAppPeerId, normalizeWhatsAppTarget } from "./normalize-target.js";
 
 export function resolveWhatsAppOutboundSessionRoute(params: ChannelOutboundSessionRouteParams) {
-  const normalized = normalizeWhatsAppTarget(params.target);
-  if (!normalized) {
+  const normalized = normalizeWhatsAppPeerId(params.target);
+  const to = normalizeWhatsAppTarget(params.target);
+  if (!normalized || !to) {
     return null;
   }
   const isGroup = normalized.endsWith("@g.us");
@@ -25,7 +26,7 @@ export function resolveWhatsAppOutboundSessionRoute(params: ChannelOutboundSessi
     },
     chatType,
     from: normalized,
-    to: normalized,
+    to,
   });
   return isGroup
     ? {

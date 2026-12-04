@@ -5,27 +5,27 @@ import { handleWhatsAppMessageAction } from "./channel-react-action.js";
 
 const hoisted = vi.hoisted(() => ({
   handleWhatsAppAction: vi.fn(async () => ({ content: [{ type: "text", text: '{"ok":true}' }] })),
-  resolveAuthorizedWhatsAppOutboundTarget: vi.fn(
-    ({
-      chatJid,
-      accountId,
-    }: {
-      chatJid: string;
-      accountId?: string;
-    }): { to: string; accountId: string } => ({
-      to: chatJid,
-      accountId: accountId ?? "default",
-    }),
-  ),
+  resolveAuthorizedWhatsAppOutboundTarget:
+    vi.fn<
+      typeof import("./action-runtime-target-auth.js").resolveAuthorizedWhatsAppOutboundTarget
+    >(),
   resolveWhatsAppAccount: vi.fn(() => ({ accountId: "default", mediaMaxMb: 50 })),
   resolveWhatsAppMediaMaxBytes: vi.fn(() => 50 * 1024 * 1024),
   sendMessageWhatsApp: vi.fn(async () => ({
     messageId: "msg-media-1",
-    toJid: "1555@s.whatsapp.net",
+    toJid: "441134960555@s.whatsapp.net",
   })),
 }));
 
 vi.mock("./channel-react-action.runtime.js", async () => {
+  const actualNormalizeTarget =
+    await vi.importActual<typeof import("./normalize-target.js")>("./normalize-target.js");
+  const actualTargetAuth = await vi.importActual<typeof import("./action-runtime-target-auth.js")>(
+    "./action-runtime-target-auth.js",
+  );
+  hoisted.resolveAuthorizedWhatsAppOutboundTarget.mockImplementation(
+    actualTargetAuth.resolveAuthorizedWhatsAppOutboundTarget,
+  );
   return {
     handleWhatsAppAction: hoisted.handleWhatsAppAction,
     resolveAuthorizedWhatsAppOutboundTarget: hoisted.resolveAuthorizedWhatsAppOutboundTarget,
@@ -50,17 +50,7 @@ vi.mock("./channel-react-action.runtime.js", async () => {
       return undefined;
     },
     isWhatsAppGroupJid: (value?: string | null) => (value ?? "").trim().endsWith("@g.us"),
-    normalizeWhatsAppTarget: (value?: string | null) => {
-      const raw = (value ?? "").trim();
-      if (!raw) {
-        return null;
-      }
-      const stripped = raw.replace(/^whatsapp:/, "");
-      if (stripped.endsWith("@g.us")) {
-        return stripped;
-      }
-      return stripped.startsWith("+") ? stripped : `+${stripped.replace(/^\+/, "")}`;
-    },
+    normalizeWhatsAppPeerId: actualNormalizeTarget.normalizeWhatsAppPeerId,
     readStringParam: (
       params: Record<string, unknown>,
       key: string,
@@ -103,7 +93,7 @@ describe("whatsapp react action messageId resolution", () => {
     expect(hoisted.handleWhatsAppAction).toHaveBeenCalledWith(
       {
         action: "react",
-        chatJid: "+1555",
+        chatJid: "+441134960555",
         messageId: "ctx-msg-42",
         emoji: "👍",
         remove: undefined,
@@ -132,7 +122,7 @@ describe("whatsapp react action messageId resolution", () => {
     const result = await handleWhatsAppMessageAction({
       action: "upload-file",
       params: {
-        to: "+1555",
+        to: "+441134960555",
         filePath: "/tmp/pic.png",
         caption: "picture caption",
         forceDocument: "true",
@@ -147,11 +137,11 @@ describe("whatsapp react action messageId resolution", () => {
 
     expect(hoisted.resolveAuthorizedWhatsAppOutboundTarget).toHaveBeenCalledWith({
       cfg: baseCfg,
-      chatJid: "+1555",
+      chatJid: "+441134960555",
       accountId: "default",
       actionLabel: "upload-file",
     });
-    expect(hoisted.sendMessageWhatsApp).toHaveBeenCalledWith("+1555", "picture caption", {
+    expect(hoisted.sendMessageWhatsApp).toHaveBeenCalledWith("+441134960555", "picture caption", {
       verbose: false,
       cfg: baseCfg,
       mediaUrl: "/tmp/pic.png",
@@ -168,7 +158,7 @@ describe("whatsapp react action messageId resolution", () => {
       channel: "whatsapp",
       action: "upload-file",
       messageId: "msg-media-1",
-      toJid: "1555@s.whatsapp.net",
+      toJid: "441134960555@s.whatsapp.net",
     });
   });
 
@@ -191,7 +181,7 @@ describe("whatsapp react action messageId resolution", () => {
       await handleWhatsAppMessageAction({
         action: "upload-file",
         params: {
-          to: "+1555",
+          to: "+441134960555",
           [sourceKey]: source,
           [filenameKey]: filename,
           forceDocument: true,
@@ -201,7 +191,7 @@ describe("whatsapp react action messageId resolution", () => {
       });
 
       expect(hoisted.sendMessageWhatsApp).toHaveBeenCalledWith(
-        "+1555",
+        "+441134960555",
         "",
         expect.objectContaining({ mediaUrl: source, fileName: filename }),
       );
@@ -230,13 +220,13 @@ describe("whatsapp react action messageId resolution", () => {
   ])("preserves $name for upload-file", async ({ source, metadata, expectedContentType }) => {
     await handleWhatsAppMessageAction({
       action: "upload-file",
-      params: { to: "+1555", ...source, ...metadata },
+      params: { to: "+441134960555", ...source, ...metadata },
       cfg: baseCfg,
       accountId: "default",
     });
 
     expect(hoisted.sendMessageWhatsApp).toHaveBeenCalledWith(
-      "+1555",
+      "+441134960555",
       "",
       expect.objectContaining({
         mediaUrl: source.filePath ?? source.mediaUrl,
@@ -259,7 +249,7 @@ describe("whatsapp react action messageId resolution", () => {
       mediaLocalRoots: ["/tmp"],
       mediaReadFile,
       toolContext: {
-        currentChannelId: "whatsapp:+1555",
+        currentChannelId: "whatsapp:+441134960555",
         currentChannelProvider: "whatsapp",
         currentMessageId: "ctx-msg-42",
       },
@@ -267,18 +257,42 @@ describe("whatsapp react action messageId resolution", () => {
 
     expect(hoisted.resolveAuthorizedWhatsAppOutboundTarget).toHaveBeenCalledWith({
       cfg: baseCfg,
-      chatJid: "+1555",
+      chatJid: "+441134960555",
       accountId: "default",
       actionLabel: "upload-file",
     });
     expect(hoisted.sendMessageWhatsApp).toHaveBeenCalledWith(
-      "+1555",
+      "+441134960555",
       "picture caption",
       expect.objectContaining({
         accountId: "default",
         mediaReadFile,
         mediaUrl: "/tmp/pic.png",
       }),
+    );
+  });
+
+  it("uploads to the LID JID of a LID current chat that allowFrom lists", async () => {
+    const lidCfg = {
+      channels: { whatsapp: { allowFrom: ["277038292303944@lid"] } },
+    } as OpenClawConfig;
+
+    await handleWhatsAppMessageAction({
+      action: "upload-file",
+      params: { filePath: "/tmp/pic.png" },
+      cfg: lidCfg,
+      accountId: "default",
+      toolContext: {
+        currentChannelId: "whatsapp:277038292303944@lid",
+        currentChannelProvider: "whatsapp",
+        currentMessageId: "ctx-msg-42",
+      },
+    });
+
+    expect(hoisted.sendMessageWhatsApp).toHaveBeenCalledWith(
+      "277038292303944@lid",
+      "",
+      expect.objectContaining({ mediaUrl: "/tmp/pic.png", accountId: "default" }),
     );
   });
 
@@ -291,7 +305,7 @@ describe("whatsapp react action messageId resolution", () => {
       handleWhatsAppMessageAction({
         action: "upload-file",
         params: {
-          to: "+1555",
+          to: "+441134960555",
           filePath: "/tmp/pic.png",
         },
         cfg: baseCfg,
@@ -305,7 +319,7 @@ describe("whatsapp react action messageId resolution", () => {
     await handleWhatsAppMessageAction({
       action: "upload-file",
       params: {
-        to: "+1555",
+        to: "+441134960555",
         buffer: " \n DATA:text/plain;BASE64, aG Vs\nbG8= \n ",
         contentType: "text/plain",
         filename: "hello.txt",
@@ -317,7 +331,7 @@ describe("whatsapp react action messageId resolution", () => {
       accountId: "default",
     });
 
-    expect(hoisted.sendMessageWhatsApp).toHaveBeenCalledWith("+1555", "file caption", {
+    expect(hoisted.sendMessageWhatsApp).toHaveBeenCalledWith("+441134960555", "file caption", {
       verbose: false,
       cfg: baseCfg,
       mediaPayload: {
@@ -362,7 +376,7 @@ describe("whatsapp react action messageId resolution", () => {
       await handleWhatsAppMessageAction({
         action: "upload-file",
         params: {
-          to: "+1555",
+          to: "+441134960555",
           buffer: `data:image/png;base64,${Buffer.from("image").toString("base64")}`,
           ...metadata,
         },
@@ -371,7 +385,7 @@ describe("whatsapp react action messageId resolution", () => {
       });
 
       expect(hoisted.sendMessageWhatsApp).toHaveBeenCalledWith(
-        "+1555",
+        "+441134960555",
         "",
         expect.objectContaining({
           mediaPayload: expect.objectContaining({
@@ -387,7 +401,7 @@ describe("whatsapp react action messageId resolution", () => {
     await handleWhatsAppMessageAction({
       action: "upload-file",
       params: {
-        to: "+1555",
+        to: "+441134960555",
         mediaUrl: "https://example.com/download",
         filename: "preferred.pdf",
         fileName: "ignored.pdf",
@@ -397,7 +411,7 @@ describe("whatsapp react action messageId resolution", () => {
     });
 
     expect(hoisted.sendMessageWhatsApp).toHaveBeenCalledWith(
-      "+1555",
+      "+441134960555",
       "",
       expect.objectContaining({ fileName: "preferred.pdf" }),
     );
@@ -409,7 +423,7 @@ describe("whatsapp react action messageId resolution", () => {
       await expect(
         handleWhatsAppMessageAction({
           action: "upload-file",
-          params: { to: "+1555", buffer },
+          params: { to: "+441134960555", buffer },
           cfg: baseCfg,
           accountId: "default",
         }),
@@ -428,7 +442,7 @@ describe("whatsapp react action messageId resolution", () => {
         handleWhatsAppMessageAction({
           action: "upload-file",
           params: {
-            to: "+1555",
+            to: "+441134960555",
             buffer: encoded,
             contentType: "text/plain",
             filename: "hello.txt",
@@ -450,7 +464,7 @@ describe("whatsapp react action messageId resolution", () => {
       handleWhatsAppMessageAction({
         action: "upload-file",
         params: {
-          to: "+1555",
+          to: "+441134960555",
           caption: "missing media",
         },
         cfg: baseCfg,
@@ -467,7 +481,7 @@ describe("whatsapp react action messageId resolution", () => {
       cfg: baseCfg,
       accountId: "default",
       toolContext: {
-        currentChannelId: "whatsapp:+1555",
+        currentChannelId: "whatsapp:+441134960555",
         currentChannelProvider: "whatsapp",
         currentMessageId: "ctx-msg-42",
       },
@@ -477,14 +491,47 @@ describe("whatsapp react action messageId resolution", () => {
     });
   });
 
+  it("reacts in a LID current chat at its LID JID that allowFrom lists", async () => {
+    const lidCfg = {
+      channels: {
+        whatsapp: { actions: { reactions: true }, allowFrom: ["277038292303944@lid"] },
+      },
+    } as OpenClawConfig;
+
+    await handleWhatsAppMessageAction({
+      action: "react",
+      params: { emoji: "❤️" },
+      cfg: lidCfg,
+      accountId: "default",
+      toolContext: {
+        currentChannelId: "whatsapp:277038292303944@lid",
+        currentChannelProvider: "whatsapp",
+        currentMessageId: "ctx-msg-42",
+      },
+    });
+
+    expect(hoisted.handleWhatsAppAction).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "react", chatJid: "277038292303944@lid" }),
+      lidCfg,
+    );
+    expect(
+      hoisted.resolveAuthorizedWhatsAppOutboundTarget({
+        cfg: lidCfg,
+        chatJid: "277038292303944@lid",
+        accountId: "default",
+        actionLabel: "reaction",
+      }),
+    ).toEqual({ to: "277038292303944@lid", accountId: "default" });
+  });
+
   it("converts numeric toolContext messageId to string", async () => {
     await handleWhatsAppMessageAction({
       action: "react",
-      params: { emoji: "🎉", to: "+1555" },
+      params: { emoji: "🎉", to: "+441134960555" },
       cfg: baseCfg,
       accountId: "default",
       toolContext: {
-        currentChannelId: "whatsapp:+1555",
+        currentChannelId: "whatsapp:+441134960555",
         currentChannelProvider: "whatsapp",
         currentMessageId: 12345,
       },
@@ -498,7 +545,7 @@ describe("whatsapp react action messageId resolution", () => {
   it("throws ToolInputError when messageId missing and no toolContext", async () => {
     const err = await handleWhatsAppMessageAction({
       action: "react",
-      params: { emoji: "👍", to: "+1555" },
+      params: { emoji: "👍", to: "+441134960555" },
       cfg: baseCfg,
       accountId: "default",
     }).catch((e: unknown) => e);
@@ -528,12 +575,12 @@ describe("whatsapp react action messageId resolution", () => {
   it("keeps direct-chat reactions without an inferred participant", async () => {
     await handleWhatsAppMessageAction({
       action: "react",
-      params: { emoji: "👍", to: "+1555" },
+      params: { emoji: "👍", to: "+441134960555" },
       cfg: baseCfg,
       accountId: "default",
       requesterSenderId: "123@lid",
       toolContext: {
-        currentChannelId: "whatsapp:+1555",
+        currentChannelId: "whatsapp:+441134960555",
         currentChannelProvider: "whatsapp",
         currentMessageId: "ctx-msg-42",
       },
@@ -604,7 +651,7 @@ describe("whatsapp react action messageId resolution", () => {
   it("skips context fallback when source is another provider", async () => {
     const err = await handleWhatsAppMessageAction({
       action: "react",
-      params: { emoji: "👍", to: "+1555" },
+      params: { emoji: "👍", to: "+441134960555" },
       cfg: baseCfg,
       accountId: "default",
       toolContext: {
@@ -620,7 +667,7 @@ describe("whatsapp react action messageId resolution", () => {
   it("skips context fallback when currentChannelId is missing with explicit target", async () => {
     const err = await handleWhatsAppMessageAction({
       action: "react",
-      params: { emoji: "👍", to: "+1555" },
+      params: { emoji: "👍", to: "+441134960555" },
       cfg: baseCfg,
       accountId: "default",
       toolContext: {

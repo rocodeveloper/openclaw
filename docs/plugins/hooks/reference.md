@@ -96,6 +96,7 @@ The standard runner applies these defaults **per handler**:
 | `channel_pairing_requested`                                                                                    | 2 seconds                           | Log and continue                                                 |
 | `gateway_stop`                                                                                                 | 5 seconds                           | Log and continue shutdown                                        |
 | `staff_message`                                                                                                | 5 seconds                           | Log and try the next handler                                     |
+| `paused_message`                                                                                               | 5 seconds                           | Log and continue                                                 |
 | Other asynchronous hooks, including the other claim hooks                                                      | No runner timeout unless configured | Log and continue                                                 |
 | `tool_result_persist`, `before_message_write`                                                                  | No asynchronous timeout             | Synchronous errors are logged; failed results are ignored        |
 
@@ -158,6 +159,7 @@ contracts above; a modifying hook is not an observation hook.
 | `inbound_claim`             | Claim         | Claim an inbound message for the plugin that owns its conversation binding |
 | `channel_pairing_requested` | Observe       | Observe newly created DM pairing requests                                  |
 | `staff_message`             | Claim         | Mark a fromMe message as the system's own send so no staff pause starts    |
+| `paused_message`            | Observe       | Observe each direct message that a staff pause keeps from the agent        |
 | `message_received`          | Observe       | Observe inbound content, sender, thread, and metadata                      |
 | `message_sending`           | Modify / gate | Rewrite outbound content or cancel delivery                                |
 | `reply_payload_sending`     | Modify / gate | Mutate or cancel normalized reply payloads before delivery                 |
@@ -308,14 +310,25 @@ when known. The context carries `channelId`, `accountId`, and `conversationId`.
 Handlers run in priority order. The first handler that answers
 `{ ownSend: true }` decides, and later handlers do not run. A handler that
 answers nothing or `{ ownSend: false }` passes the message to the next handler.
-If a handler throws or times out, the runner logs the failure and tries the
-next handler. The staff pause starts only when no handler claims the message.
+If a handler throws or times out, the runner logs the hook name and the plugin
+ID, never the thrown value, and tries the next handler. The staff pause starts
+only when no handler claims the message.
 
 The runner uses the first timeout that is set: `hooks.timeouts.staff_message`,
 then `hooks.timeoutMs`, then the registration's `timeoutMs`. Without any of
 them, the runner stops waiting for a handler after 5 seconds. Set a short
 `timeoutMs`: while the hook runs, the channel holds the guest messages of the
-same chat that no earlier pause covers.
+same chat that no earlier pause covers. Before the channel knows the chat of a
+staff message, it holds the guest messages of every chat. It waits at most 2
+seconds for the lookup of the other JIDs of the chat. After that it still skips
+a message whose ID it remembers as a Gateway send under the JID the message
+arrived on or in the store of Gateway sends, and treats every other message as
+a staff message. A staff message that arrives under a LID uses the phone JID
+that WhatsApp sends with it, when there is one. When the lookup of the phone
+number of the chat finds no number or takes longer than 2 seconds, the channel
+retries the staff message later. Until
+a retry finds the chat, for at most 24 hours, the channel also retries the guest
+messages of every chat later instead of deciding them.
 
 Pause decisions use the receipt time of each message, the time the channel
 received it, and not the time the decision runs. The pause counts from the
@@ -326,9 +339,96 @@ channel decides. A guest message that the channel received after the pause end
 goes to the agent.
 
 WhatsApp can deliver the same message again. Deliveries of one `messageId`
-that arrive while the hook runs share one hook call. The channel remembers a
-claimed message by its `messageId` for the pause window and does not ask the
-hook again for it. This memory does not survive a Gateway restart. WhatsApp
-requires a message ID for inbound delivery. An unclaimed message, or a message
-redelivered after a Gateway restart, can reach the hook again if it is still
-recent enough.
+that arrive while the hook runs share one hook call. The channel stores the
+decision for each staff message of the last 24 hours by its `messageId` for 8
+days: the pause end, or no pause. It also stores the decision for each guest
+message, held or not. The first stored decision for a message stays. A
+redelivery, also under another JID of the chat or after a Gateway restart, uses
+the stored decision. It does not ask the hook
+again, does not use a changed `staffPause.minutes`, and does not start a new
+pause. When the decision store fails, a redelivered message can reach the hook
+again if it is still recent enough. WhatsApp requires a message ID for inbound
+delivery.
+
+An active staff pause survives a Gateway restart with its original end. The
+channel stores at most 10,000 active pauses and never drops an active one for a
+new one. A pause frees its place when it ends. When the pause store is full or
+a write fails, the channel restores the pause after a restart from the stored
+decision of the staff message. Each decision store keeps at most 50,000
+decisions and refuses new ones when it is full. A pause is lost at a restart
+only when both stores refused it. While the staff pause is on, the channel
+stores the ID of each message that the Gateway sends before it sends it, for 24
+hours. The channel logs at most one store warning per process for all of these
+stores, with the error name and code only. `staffPause.minutes: 0` turns the
+pause off at once, also for stored decisions, and stores no message IDs.
+
+### Paused messages
+
+Use `paused_message` when a plugin must know what the guest and the staff wrote
+during a staff pause, for example to keep the memory of the agent complete. The
+agent does not run for these messages, so `message_received` does not report
+them.
+
+```typescript
+api.on(
+  "paused_message",
+  async (event) => {
+    await saveConversationMessage({
+      peer: event.conversationId,
+      author: event.direction,
+      text: event.content ?? `[${event.mediaKind}]`,
+      messageId: event.messageId,
+      sentAtMs: event.timestampMs,
+    });
+  },
+  { timeoutMs: 3000 },
+);
+```
+
+The hook fires for each direct guest message that an active staff pause keeps
+from the agent (`direction: "guest"`). It also fires for each staff message from
+the paired phone that no `staff_message` handler claims (`direction: "staff"`),
+also when the message only extends an active pause and when no `staff_message`
+handler is registered. It does not fire for:
+
+- groups, status, and broadcast messages;
+- messages that the Gateway sent in the last 24 hours, also after a Gateway
+  restart, and claimed own sends;
+- guest messages that access control refuses;
+- staff messages that are too old to start a pause;
+- old guest messages that WhatsApp appends from the history;
+- reactions, approval answers, and messages without text and media;
+- an account whose staff pause is off.
+
+The event carries `channel`, `accountId`, `conversationId` (the guest, for both
+directions; for WhatsApp the E.164 number), `messageId`, `direction`, and
+`timestampMs`. `timestampMs` is the platform time, or the receipt time when the
+platform sent none. The event carries either `content` or `mediaKind`. `content`
+is the trimmed text, caption, or location text, and is never empty. `mediaKind`
+is present when the message has media and no text. The context carries
+`channelId`, `accountId`, and `conversationId`. Treat `content` as private
+conversation content that the sender controls.
+
+The hook is observation-only. The channel does not wait for the handlers, and a
+handler that throws or times out does not change the pause or the delivery of
+later messages. Without a configured timeout, the runner stops waiting for a
+handler after 5 seconds. When a handler throws, the runner logs the hook name
+and the plugin ID only, never the thrown value, because it can hold the message
+text.
+
+Delivery has these limits:
+
+- A message reaches the hook at most one time per account and `messageId`. The
+  channel stores a handover claim before it calls the handlers and keeps it for
+  8 days, up to 50,000 claims. The claim also holds for a delivery under
+  another JID of the same chat and after a Gateway restart.
+- When the claim store is full, fails, or does not answer within 2 seconds, the
+  channel does not call the handlers for that message. If the Gateway stops
+  after it stores the claim and before the handler ends, the event is lost.
+- The channel shares one bounded hook queue with the other fire-and-forget
+  hooks of the Gateway. It drops a handover and logs a warning when 8 queued
+  hooks of any kind run and 128 more wait. It also logs a warning when a
+  handover takes more than 10 seconds. These log lines hold no chat and no text.
+- The order of the events is not guaranteed. Sort by `timestampMs`.
+- An own send whose `staff_message` check failed or timed out counts as a staff
+  message.

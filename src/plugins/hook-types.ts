@@ -21,6 +21,10 @@ import type {
 } from "./hook-before-agent-start.types.js";
 import type { PluginHookBeforeToolCallResult } from "./hook-before-tool-call-result.js";
 import type {
+  PluginHookChannelPairingContext,
+  PluginHookChannelPairingRequestedEvent,
+} from "./hook-channel-pairing.types.js";
+import type {
   PluginHookAfterCompactionEvent,
   PluginHookBeforeCompactionEvent,
   PluginHookBeforeResetEvent,
@@ -43,6 +47,10 @@ import type {
   PluginHookMessageSendingResult,
   PluginHookMessageSentEvent,
 } from "./hook-message.types.js";
+import type {
+  PluginHookPausedMessageContext,
+  PluginHookPausedMessageEvent,
+} from "./hook-paused-message.types.js";
 import type { PluginHookReplyDispatchEvent } from "./hook-reply-dispatch-event.types.js";
 import type { PluginHookSkillChangedEvent, PluginHookSkillContext } from "./hook-skill.types.js";
 import type {
@@ -61,6 +69,7 @@ import type { SkillInstallSpecMetadata } from "./install-security-scan.types.js"
 import type { PluginHookSessionContext } from "./session-end-transcript.js";
 
 export type { PluginHookReplyDispatchEvent } from "./hook-reply-dispatch-event.types.js";
+export type * from "./hook-paused-message.types.js";
 export type * from "./hook-staff-message.types.js";
 
 export type {
@@ -123,6 +132,7 @@ const PLUGIN_HOOK_NAMES = [
   "inbound_claim",
   "channel_pairing_requested",
   "staff_message",
+  "paused_message",
   "message_received",
   "message_sending",
   "reply_payload_sending",
@@ -151,25 +161,6 @@ const PLUGIN_HOOK_NAMES = [
 ] as const;
 
 export type PluginHookName = (typeof PLUGIN_HOOK_NAMES)[number];
-
-type PluginHookChannelPairingRequestedEvent = {
-  /** Channel that created the pending pairing request. */
-  channel: string;
-  /** Provider account ID for multi-account channel setups. */
-  accountId?: string;
-  /** Channel-scoped sender ID awaiting operator approval. */
-  senderId: string;
-  /** Short-lived code accepted by `openclaw pairing approve`. */
-  code: string;
-  /** Sender-supplied channel metadata for operator notification/audit. Treat as untrusted. */
-  metadata?: Record<string, string | undefined>;
-};
-
-type PluginHookChannelPairingContext = {
-  channelId: string;
-  accountId?: string;
-  senderId: string;
-};
 
 const pluginHookNameSet = new Set<PluginHookName>(PLUGIN_HOOK_NAMES);
 
@@ -869,6 +860,7 @@ export type PluginHookHandlerMap = {
     PluginHookStaffMessageContext,
     PluginHookStaffMessageResult
   >;
+  paused_message: AsyncPluginHook<PluginHookPausedMessageEvent, PluginHookPausedMessageContext>;
   before_dispatch: AsyncPluginHook<
     PluginHookBeforeDispatchEvent,
     PluginHookBeforeDispatchContext,

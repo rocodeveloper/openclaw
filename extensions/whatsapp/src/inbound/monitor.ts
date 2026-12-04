@@ -16,6 +16,7 @@ import { closeInboundMonitorSocket } from "./lifecycle.js";
 import { createWhatsAppMessageDeliveryCoordinator } from "./message-delivery.js";
 import { createWebSendApi } from "./send-api.js";
 import { createWhatsAppAttachedSocketSession } from "./socket-session.js";
+import { isStaffPauseEnabled } from "./staff-pause.js";
 
 function logWhatsAppVerbose(enabled: boolean | undefined, message: string) {
   if (enabled) {
@@ -29,7 +30,7 @@ type MonitorWebInboxOptions = Omit<
 > &
   Omit<
     Parameters<typeof createWhatsAppAttachedSocketSession>[0],
-    "sock" | "socketTiming" | "logVerbose" | "logConnectionError"
+    "sock" | "socketTiming" | "isStaffPauseOn" | "logVerbose" | "logConnectionError"
   > & {
     socketTiming?: Required<WhatsAppSocketTimingOptions>;
     /** Shared group metadata cache used only for inbound metadata fallback after fetch failures. */
@@ -50,6 +51,7 @@ export async function attachWebInboxToSocket(
   const inboundConsoleLog = createSubsystemLogger("gateway/channels/whatsapp").child("inbound");
   const socketSession = await createWhatsAppAttachedSocketSession({
     ...options,
+    isStaffPauseOn: () => isStaffPauseEnabled(options),
     logVerbose: (message) => logWhatsAppVerbose(options.verbose, message),
     logConnectionError: (error) => {
       inboundLogger.error({ error: String(error) }, "connection.update handler error");

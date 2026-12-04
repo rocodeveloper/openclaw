@@ -5,10 +5,28 @@ import { checkInboundAccessControl } from "./access-control.js";
 import { isRecentOutboundMessage } from "./dedupe.js";
 import { hasInboundUserContent } from "./extract.js";
 import type { WhatsAppGroupMetadataCacheOwner } from "./group-metadata-cache.js";
+import {
+  isStoredOutboundMessage,
+  LONGEST_STAFF_PAUSE_MS,
+  readGuestDecision,
+  readStaffDecision,
+  settleGuestDecision,
+  settleStaffDecision,
+  type PauseDecision,
+} from "./message-records.js";
 import { isJidGroup } from "./runtime-api.js";
 import type { WhatsAppAttachedSocketSession } from "./socket-session.js";
 import {
+  hasUnresolvedStaffMessage,
+  LID_JID_RE,
+  readPhoneJid,
+  StaffChatLookupPendingError,
+  unresolvedStaffMessagesOf,
+  withinChatLookupWait,
+} from "./staff-chat-lookup.js";
+import {
   describeStaffPause,
+  isStaffPauseEnabled,
   getActiveStaffPauseEnd,
   isRememberedOwnSend,
   maskChatForLog,
@@ -18,16 +36,49 @@ import {
   resolveStaffPauseMinutes,
 } from "./staff-pause.js";
 
-type StaffMessage = {
+type ChatMessage = {
   chat: string;
   messageId: string | undefined;
   timestampMs: number | undefined;
   receivedAtMs: number;
 };
 
-export type WhatsAppNormalizedInboundMessage = NonNullable<
-  Awaited<ReturnType<ReturnType<typeof createWhatsAppInboundMessageNormalizer>["normalize"]>>
+type HookRunner = NonNullable<ReturnType<typeof getGlobalHookRunner>>;
+
+type PendingStaffMessage = { chat: string | undefined; settled: Promise<void> };
+
+type PendingStaffMessageTracker = { identify: (chat: string) => void; settle: () => void };
+
+export type WhatsAppPausedInboundMessage = {
+  kind: "paused";
+  direction: Parameters<HookRunner["runPausedMessage"]>[0]["direction"];
+  conversationId: string;
+  messageId: string;
+  timestampMs: number;
+};
+
+export type WhatsAppNormalizedInboundMessage = Extract<
+  NonNullable<
+    Awaited<ReturnType<ReturnType<typeof createWhatsAppInboundMessageNormalizer>["normalize"]>>
+  >,
+  { kind: "admitted" }
 >;
+
+function toPausedMessage(
+  direction: WhatsAppPausedInboundMessage["direction"],
+  message: ChatMessage,
+): WhatsAppPausedInboundMessage | null {
+  if (message.messageId === undefined) {
+    return null;
+  }
+  return {
+    kind: "paused",
+    direction,
+    conversationId: message.chat,
+    messageId: message.messageId,
+    timestampMs: message.timestampMs ?? message.receivedAtMs,
+  };
+}
 
 export function createWhatsAppInboundMessageNormalizer(options: {
   cfg: OpenClawConfig;
@@ -41,7 +92,9 @@ export function createWhatsAppInboundMessageNormalizer(options: {
   logInfo: (message: string) => void;
 }) {
   const { socketSession, groupMetadata } = options;
-  const pendingStaffClassificationsByChat = new Map<string, Set<Promise<boolean>>>();
+  const pendingStaffMessages = new Set<PendingStaffMessage>();
+  const unresolvedStaffMessages = unresolvedStaffMessagesOf(options.accountId);
+  const isStaffPauseOn = () => isStaffPauseEnabled(options);
   const pendingStaffClassificationsByMessage = new Map<string, Promise<boolean>>();
   const shouldSkipRecentOutboundEcho = (msg: WAMessage): boolean => {
     const id = msg.key?.id ?? undefined;
@@ -59,11 +112,32 @@ export function createWhatsAppInboundMessageNormalizer(options: {
     ) {
       return false;
     }
-    options.logVerbose(`Skipping recent outbound WhatsApp echo ${id} for ${remoteJid}`);
+    options.logVerbose("Skipping recent outbound WhatsApp echo");
     return true;
   };
 
-  const isClaimedAsOwnSend = async (message: StaffMessage): Promise<boolean> => {
+  const isEchoUnderEquivalentDirectChatJid = async (msg: WAMessage, remoteJid: string) => {
+    const messageId = msg.key?.id;
+    if (!msg.key?.fromMe || !messageId) {
+      return false;
+    }
+    const equivalentJids = await withinChatLookupWait(
+      () => socketSession.resolveReactionTargetJids(remoteJid),
+      [remoteJid],
+    );
+    const echo =
+      equivalentJids.some((jid) =>
+        isRecentOutboundMessage({ accountId: options.accountId, remoteJid: jid, messageId }),
+      ) ||
+      (isStaffPauseOn() &&
+        (await isStoredOutboundMessage({ accountId: options.accountId, messageId })));
+    if (echo) {
+      options.logVerbose("Skipping recent outbound WhatsApp echo");
+    }
+    return echo;
+  };
+
+  const isClaimedAsOwnSend = async (message: ChatMessage): Promise<boolean> => {
     const claim = await getGlobalHookRunner()?.runStaffMessage(
       {
         channel: "whatsapp",
@@ -78,86 +152,137 @@ export function createWhatsAppInboundMessageNormalizer(options: {
   };
 
   const logOwnSend = (chat: string) => {
-    options.logInfo(
-      `staff message: account=${options.accountId} chat=${maskChatForLog(chat)} own send, no pause`,
-    );
+    options.logInfo(`staff message: chat=${maskChatForLog(chat)} own send, no pause`);
   };
 
   const logStaffPause = (chat: string, pauseMinutes: number, pauseEndsAt: number | undefined) => {
     options.logInfo(
-      `staff message: account=${options.accountId} chat=${maskChatForLog(chat)} ${describeStaffPause({ pauseMinutes, pauseEndsAt })}`,
+      `staff message: chat=${maskChatForLog(chat)} ${describeStaffPause({ pauseMinutes, pauseEndsAt })}`,
     );
   };
 
-  const trackPendingClassification = (
-    chat: string,
-    messageKey: string | undefined,
-    ownSend: Promise<boolean>,
-  ) => {
-    const pendingOfChat = pendingStaffClassificationsByChat.get(chat) ?? new Set();
-    pendingOfChat.add(ownSend);
-    pendingStaffClassificationsByChat.set(chat, pendingOfChat);
-    if (messageKey !== undefined) {
-      pendingStaffClassificationsByMessage.set(messageKey, ownSend);
-    }
+  const logStoredStaffDecision = (chat: string, pauseEndsAt: number | undefined) => {
+    const decision =
+      pauseEndsAt === undefined ? "no pause" : `pause until ${new Date(pauseEndsAt).toISOString()}`;
+    options.logInfo(`staff message: chat=${maskChatForLog(chat)} decided at receipt, ${decision}`);
+  };
+
+  const trackPendingStaffMessage = (): PendingStaffMessageTracker => {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const pending: PendingStaffMessage = { chat: undefined, settled: promise };
+    pendingStaffMessages.add(pending);
+    return {
+      identify: (chat) => {
+        pending.chat = chat;
+      },
+      settle: () => {
+        pendingStaffMessages.delete(pending);
+        resolve();
+      },
+    };
+  };
+
+  const pendingStaffMessagesOf = (chat: string): Promise<void>[] =>
+    [...pendingStaffMessages]
+      .filter((pending) => pending.chat === undefined || pending.chat === chat)
+      .map((pending) => pending.settled);
+
+  const shareClassification = (messageKey: string, ownSend: Promise<boolean>) => {
+    pendingStaffClassificationsByMessage.set(messageKey, ownSend);
     const untrack = () => {
-      pendingOfChat.delete(ownSend);
-      if (pendingOfChat.size === 0) {
-        pendingStaffClassificationsByChat.delete(chat);
-      }
-      if (messageKey !== undefined) {
-        pendingStaffClassificationsByMessage.delete(messageKey);
-      }
+      pendingStaffClassificationsByMessage.delete(messageKey);
     };
     void ownSend.then(untrack, untrack);
   };
 
-  const classifyStaffMessage = async (message: StaffMessage & { cfg: OpenClawConfig }) => {
+  const applyStoredStaffDecision = async (
+    message: ChatMessage,
+    decision: PauseDecision,
+  ): Promise<WhatsAppPausedInboundMessage | null> => {
+    if (decision.pauseEndsAt === null) {
+      logStoredStaffDecision(message.chat, undefined);
+      return null;
+    }
+    logStoredStaffDecision(
+      message.chat,
+      await recordStaffPauseEnd({
+        accountId: options.accountId,
+        chat: message.chat,
+        pauseEndsAt: decision.pauseEndsAt,
+      }),
+    );
+    return toPausedMessage("staff", message);
+  };
+
+  const classifyStaffMessage = async (
+    message: ChatMessage & { cfg: OpenClawConfig },
+  ): Promise<WhatsAppPausedInboundMessage | null> => {
     const pauseMinutes = resolveStaffPauseMinutes({
       cfg: message.cfg,
       accountId: options.accountId,
     });
     const sentAtMs = Math.min(message.receivedAtMs, message.timestampMs ?? message.receivedAtMs);
+    const decisionRef =
+      pauseMinutes > 0 &&
+      message.messageId !== undefined &&
+      sentAtMs > message.receivedAtMs - LONGEST_STAFF_PAUSE_MS
+        ? { accountId: options.accountId, messageId: message.messageId }
+        : undefined;
+    const storedDecision = decisionRef && (await readStaffDecision(decisionRef));
+    if (storedDecision) {
+      return applyStoredStaffDecision(message, storedDecision);
+    }
+    const settleDecision = async (pauseEndsAt: number | undefined): Promise<PauseDecision> =>
+      decisionRef
+        ? settleStaffDecision({ ...decisionRef, chat: message.chat, pauseEndsAt })
+        : { pauseEndsAt: pauseEndsAt ?? null };
     const pauseEndsAt = resolveStaffPauseEnd({
       pauseMinutes,
       sentAtMs,
       now: message.receivedAtMs,
     });
     if (pauseEndsAt === undefined) {
+      await settleDecision(undefined);
       logStaffPause(message.chat, pauseMinutes, undefined);
-      return;
+      return null;
     }
     const chatKey = { accountId: options.accountId, chat: message.chat };
     const ownSendKey =
       message.messageId === undefined ? undefined : { ...chatKey, messageId: message.messageId };
     if (ownSendKey && isRememberedOwnSend(ownSendKey)) {
       logOwnSend(message.chat);
-      return;
+      return null;
     }
     const messageKey = ownSendKey && `${ownSendKey.chat}:${ownSendKey.messageId}`;
     const shared =
       messageKey === undefined ? undefined : pendingStaffClassificationsByMessage.get(messageKey);
     if (shared) {
-      await shared;
-      return;
+      return (await shared) ? null : toPausedMessage("staff", message);
     }
-    if (!getGlobalHookRunner()?.hasHooks("staff_message")) {
-      logStaffPause(message.chat, pauseMinutes, recordStaffPauseEnd({ ...chatKey, pauseEndsAt }));
-      return;
-    }
-    const ownSend = isClaimedAsOwnSend(message).then((claimed) => {
+    const ownSend = isClaimedAsOwnSend(message).then(async (claimed) => {
+      const decision = await settleDecision(claimed ? undefined : pauseEndsAt);
       if (claimed) {
         if (ownSendKey) {
           rememberOwnSend({ ...ownSendKey, pauseMinutes });
         }
         logOwnSend(message.chat);
-      } else {
-        logStaffPause(message.chat, pauseMinutes, recordStaffPauseEnd({ ...chatKey, pauseEndsAt }));
+        return true;
       }
-      return claimed;
+      if (decision.pauseEndsAt === null) {
+        logStoredStaffDecision(message.chat, undefined);
+        return true;
+      }
+      logStaffPause(
+        message.chat,
+        pauseMinutes,
+        await recordStaffPauseEnd({ ...chatKey, pauseEndsAt: decision.pauseEndsAt }),
+      );
+      return false;
     });
-    trackPendingClassification(message.chat, messageKey, ownSend);
-    await ownSend;
+    if (messageKey !== undefined) {
+      shareClassification(messageKey, ownSend);
+    }
+    return (await ownSend) ? null : toPausedMessage("staff", message);
   };
 
   const resolveGuestPauseEnd = async (
@@ -166,40 +291,83 @@ export function createWhatsAppInboundMessageNormalizer(options: {
   ): Promise<number | undefined> => {
     const readPauseEnd = () =>
       getActiveStaffPauseEnd({ accountId: options.accountId, chat, receivedAtMs });
-    const existingPauseEnd = readPauseEnd();
+    const pendingOfChat = pendingStaffMessagesOf(chat);
+    const existingPauseEnd = await readPauseEnd();
     if (existingPauseEnd !== undefined) {
       return existingPauseEnd;
     }
-    await Promise.allSettled(
-      pendingStaffClassificationsByChat.get(chat) ?? new Set<Promise<boolean>>(),
-    );
-    return readPauseEnd();
+    if (pendingOfChat.length > 0) {
+      await Promise.all(pendingOfChat);
+    }
+    const pauseEndsAt = pendingOfChat.length > 0 ? await readPauseEnd() : undefined;
+    if (
+      pauseEndsAt === undefined &&
+      hasUnresolvedStaffMessage(unresolvedStaffMessages, Date.now())
+    ) {
+      throw new StaffChatLookupPendingError();
+    }
+    return pauseEndsAt;
   };
 
-  const normalize = async (msg: WAMessage, receivedAtMs: number) => {
+  const resolveGuestPause = async (message: ChatMessage): Promise<number | undefined> => {
+    const decisionRef =
+      message.messageId === undefined
+        ? undefined
+        : { accountId: options.accountId, messageId: message.messageId };
+    const storedDecision = decisionRef && (await readGuestDecision(decisionRef));
+    if (storedDecision) {
+      return storedDecision.pauseEndsAt ?? undefined;
+    }
+    const pauseEndsAt = await resolveGuestPauseEnd(message.chat, message.receivedAtMs);
+    if (!decisionRef) {
+      return pauseEndsAt;
+    }
+    const decision = await settleGuestDecision({ ...decisionRef, pauseEndsAt });
+    return decision.pauseEndsAt ?? undefined;
+  };
+
+  const resolveStaffChat = async (msg: WAMessage, remoteJid: string, receivedAtMs: number) => {
+    const lookupPending = Symbol("lookup-pending");
+    const lid = LID_JID_RE.test(remoteJid);
+    const lookupJid = lid ? (readPhoneJid(msg.key?.remoteJidAlt) ?? remoteJid) : remoteJid;
+    const chat = await withinChatLookupWait<string | null | typeof lookupPending>(
+      () => socketSession.resolveInboundJid(lookupJid),
+      lookupPending,
+    );
+    if (chat !== lookupPending && (chat !== null || !lid)) {
+      return chat;
+    }
+    const messageId = msg.key?.id;
+    if (messageId) {
+      unresolvedStaffMessages.set(messageId, receivedAtMs + LONGEST_STAFF_PAUSE_MS);
+    }
+    throw new StaffChatLookupPendingError();
+  };
+
+  const resolveChat = (
+    msg: WAMessage,
+    remoteJid: string,
+    receivedAtMs: number,
+    staffMessage: PendingStaffMessageTracker | undefined,
+  ) =>
+    staffMessage && isStaffPauseOn()
+      ? resolveStaffChat(msg, remoteJid, receivedAtMs)
+      : socketSession.resolveInboundJid(remoteJid);
+
+  const normalizeChatMessage = async (
+    msg: WAMessage,
+    remoteJid: string,
+    group: boolean,
+    receivedAtMs: number,
+    staffMessage?: PendingStaffMessageTracker,
+  ) => {
     const id = msg.key?.id ?? undefined;
-    const remoteJid = msg.key?.remoteJid;
-    if (!remoteJid || remoteJid.endsWith("@status") || remoteJid.endsWith("@broadcast")) {
-      return null;
-    }
-
-    const group = isJidGroup(remoteJid) === true;
-    // Gateway-originated echoes must never become new inbound work, including
-    // self-chat replies that return on the same upsert stream.
-    if (shouldSkipRecentOutboundEcho(msg)) {
-      return null;
-    }
-    // Receipts, presence, and protocol messages share the upsert stream. Gate
-    // access control on actual user content to avoid unsolicited pairing replies.
-    if (!hasInboundUserContent(msg.message ?? undefined)) {
-      return null;
-    }
-
     const participantJid = msg.key?.participant ?? undefined;
-    const from = group ? remoteJid : await socketSession.resolveInboundJid(remoteJid);
+    const from = group ? remoteJid : await resolveChat(msg, remoteJid, receivedAtMs, staffMessage);
     if (!from) {
       return null;
     }
+    staffMessage?.identify(from);
     const senderE164 = group
       ? participantJid
         ? await socketSession.resolveInboundJid(participantJid)
@@ -218,6 +386,12 @@ export function createWhatsAppInboundMessageNormalizer(options: {
       messageTimestampSeconds !== undefined ? messageTimestampSeconds * 1000 : undefined;
     const accessCfg = options.loadConfig?.() ?? options.cfg;
     const isFromMe = Boolean(msg.key?.fromMe);
+    const chatMessage: ChatMessage = {
+      chat: from,
+      messageId: id,
+      timestampMs: messageTimestampMs,
+      receivedAtMs,
+    };
     const access = await checkInboundAccessControl({
       cfg: accessCfg,
       accountId: options.accountId,
@@ -239,13 +413,7 @@ export function createWhatsAppInboundMessageNormalizer(options: {
     });
     if (!access.allowed) {
       if (!group && isFromMe && from !== socketSession.self.e164) {
-        await classifyStaffMessage({
-          cfg: accessCfg,
-          chat: from,
-          messageId: id,
-          timestampMs: messageTimestampMs,
-          receivedAtMs,
-        });
+        return classifyStaffMessage({ ...chatMessage, cfg: accessCfg });
       }
       return null;
     }
@@ -254,16 +422,17 @@ export function createWhatsAppInboundMessageNormalizer(options: {
       !isFromMe &&
       resolveStaffPauseMinutes({ cfg: accessCfg, accountId: options.accountId }) > 0
     ) {
-      const pauseEndsAt = await resolveGuestPauseEnd(from, receivedAtMs);
+      const pauseEndsAt = await resolveGuestPause(chatMessage);
       if (pauseEndsAt !== undefined) {
         options.logInfo(
-          `staff pause active: account=${options.accountId} chat=${maskChatForLog(from)} until ${new Date(pauseEndsAt).toISOString()}, skipping agent`,
+          `staff pause active: chat=${maskChatForLog(from)} until ${new Date(pauseEndsAt).toISOString()}, skipping agent`,
         );
-        return null;
+        return toPausedMessage("guest", chatMessage);
       }
     }
 
     return {
+      kind: "admitted" as const,
       id,
       remoteJid,
       group,
@@ -275,6 +444,52 @@ export function createWhatsAppInboundMessageNormalizer(options: {
       messageTimestampMs,
       access,
     };
+  };
+
+  const normalize = async (msg: WAMessage, receivedAtMs: number) => {
+    const remoteJid = msg.key?.remoteJid;
+    if (!remoteJid || remoteJid.endsWith("@status") || remoteJid.endsWith("@broadcast")) {
+      return null;
+    }
+
+    const group = isJidGroup(remoteJid) === true;
+    // Gateway-originated echoes must never become new inbound work, including
+    // self-chat replies that return on the same upsert stream.
+    if (shouldSkipRecentOutboundEcho(msg)) {
+      return null;
+    }
+    // Receipts, presence, and protocol messages share the upsert stream. Gate
+    // access control on actual user content to avoid unsolicited pairing replies.
+    if (!hasInboundUserContent(msg.message ?? undefined)) {
+      return null;
+    }
+    if (group || !msg.key?.fromMe) {
+      return normalizeChatMessage(msg, remoteJid, group, receivedAtMs);
+    }
+    if (!isStaffPauseOn()) {
+      if (msg.key?.id) {
+        unresolvedStaffMessages.delete(msg.key.id);
+      }
+      return (await isEchoUnderEquivalentDirectChatJid(msg, remoteJid))
+        ? null
+        : normalizeChatMessage(msg, remoteJid, group, receivedAtMs);
+    }
+    const staffMessage = trackPendingStaffMessage();
+    let chatLookupPending = false;
+    try {
+      if (await isEchoUnderEquivalentDirectChatJid(msg, remoteJid)) {
+        return null;
+      }
+      return await normalizeChatMessage(msg, remoteJid, group, receivedAtMs, staffMessage);
+    } catch (error) {
+      chatLookupPending = error instanceof StaffChatLookupPendingError;
+      throw error;
+    } finally {
+      if (!chatLookupPending && msg.key?.id) {
+        unresolvedStaffMessages.delete(msg.key.id);
+      }
+      staffMessage.settle();
+    }
   };
 
   return { normalize, shouldSkipRecentOutboundEcho } as const;

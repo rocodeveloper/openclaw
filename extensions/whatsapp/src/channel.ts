@@ -27,6 +27,7 @@ import {
   normalizeWhatsAppAllowFromEntry,
   normalizeWhatsAppAllowFromEntries,
   normalizeWhatsAppMessagingTarget,
+  normalizeWhatsAppPeerId,
   normalizeWhatsAppTarget,
 } from "./normalize-target.js";
 import { getWhatsAppRuntime } from "./runtime.js";
@@ -96,11 +97,11 @@ export const whatsappPlugin: ChannelPlugin<ResolvedWhatsAppAccount> =
       commands: whatsappCommandPolicy,
       bindings: {
         compileConfiguredBinding: ({ conversationId }) => {
-          const normalized = normalizeWhatsAppTarget(conversationId);
+          const normalized = normalizeWhatsAppPeerId(conversationId);
           return normalized ? { conversationId: normalized } : null;
         },
         matchInboundConversation: ({ compiledBinding, conversationId }) => {
-          const normalizedConversationId = normalizeWhatsAppTarget(conversationId);
+          const normalizedConversationId = normalizeWhatsAppPeerId(conversationId);
           if (normalizedConversationId === compiledBinding.conversationId) {
             return { conversationId: compiledBinding.conversationId, matchPriority: 2 };
           }

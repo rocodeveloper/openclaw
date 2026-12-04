@@ -13,6 +13,7 @@ import {
   sliceMarkdownIR,
 } from "openclaw/plugin-sdk/text-chunking";
 import { CONFIG_DIR, resolveUserPath } from "openclaw/plugin-sdk/text-utility-runtime";
+import { isWhatsAppE164Phone, parseWhatsAppE164Phone } from "./normalize-target.js";
 
 const WHATSAPP_FORMAT_CAPABILITIES = FormatCapabilityProfile.define({
   mechanism: "markdown",
@@ -63,14 +64,35 @@ export function isSelfChatMode(
   );
 }
 
+function throwNotE164Phone(): never {
+  throw new Error("WhatsApp target is not an E.164 phone number");
+}
+
+function toE164PhoneDigits(number: string): string {
+  return parseWhatsAppE164Phone(number)?.slice(1) ?? throwNotE164Phone();
+}
+
+const PHONE_DOMAIN_JID_RE = /^(.*)@(?:s\.whatsapp\.net|c\.us|hosted)$/i;
+const PHONE_LOCAL_PART_RE = /^(\d+)(?::\d+)?$/;
+
+function assertPhoneDomainJid(jid: string): string {
+  const localPart = PHONE_DOMAIN_JID_RE.exec(jid)?.[1];
+  if (localPart === undefined) {
+    return jid;
+  }
+  const phone = PHONE_LOCAL_PART_RE.exec(localPart)?.[1];
+  if (phone === undefined || !isWhatsAppE164Phone(`+${phone}`)) {
+    throwNotE164Phone();
+  }
+  return jid;
+}
+
 export function toWhatsappJid(number: string): string {
   const withoutPrefix = number.replace(/^whatsapp:/i, "").trim();
   if (withoutPrefix.includes("@")) {
-    return withoutPrefix;
+    return assertPhoneDomainJid(withoutPrefix);
   }
-  const e164 = normalizeE164(withoutPrefix);
-  const digits = e164.replace(/\D/g, "");
-  return `${digits}@s.whatsapp.net`;
+  return `${toE164PhoneDigits(withoutPrefix)}@s.whatsapp.net`;
 }
 
 // LID-aware outbound JID resolver. When a forward mapping file
@@ -81,10 +103,9 @@ export function toWhatsappJid(number: string): string {
 export function toWhatsappJidWithLid(number: string, opts?: JidToE164Options): string {
   const stripped = number.replace(/^whatsapp:/i, "").trim();
   if (stripped.includes("@")) {
-    return stripped;
+    return assertPhoneDomainJid(stripped);
   }
-  const e164 = normalizeE164(stripped);
-  const phoneDigits = e164.replace(/\D/g, "");
+  const phoneDigits = toE164PhoneDigits(stripped);
   const lid = readLidForwardMapping({ phoneDigits, opts });
   return lid ? `${lid}@lid` : `${phoneDigits}@s.whatsapp.net`;
 }

@@ -7,12 +7,18 @@ import {
   jidNormalizedUser,
 } from "baileys";
 import { createDedupeCache } from "openclaw/plugin-sdk/dedupe-runtime";
+import { WHATSAPP_COMPLETED_INBOUND_RETENTION } from "./durable-receive.js";
 
 const RECENT_OUTBOUND_MESSAGE_TTL_MS = 20 * 60_000;
 const RECENT_OUTBOUND_MESSAGE_MAX = 5000;
 const recentOutboundMessages = createDedupeCache({
   ttlMs: RECENT_OUTBOUND_MESSAGE_TTL_MS,
   maxSize: RECENT_OUTBOUND_MESSAGE_MAX,
+});
+
+const pausedMessageHandovers = createDedupeCache({
+  ttlMs: WHATSAPP_COMPLETED_INBOUND_RETENTION.ttlMs,
+  maxSize: WHATSAPP_COMPLETED_INBOUND_RETENTION.maxEntries,
 });
 
 function buildMessageKey(params: {
@@ -43,6 +49,14 @@ function buildMessageKey(params: {
 
 export function resetWebInboundDedupe(): void {
   recentOutboundMessages.clear();
+  pausedMessageHandovers.clear();
+}
+
+export function claimPausedMessageHandover(params: {
+  accountId: string;
+  messageId: string;
+}): boolean {
+  return !pausedMessageHandovers.check(`${params.accountId}:${params.messageId}`);
 }
 
 export function rememberRecentOutboundMessage(params: {

@@ -45,8 +45,11 @@ import {
   type WhatsAppNormalizedInboundMessage,
 } from "./message-normalization.js";
 import { addWhatsAppOutboundMentionsToContent } from "./outbound-mentions.js";
+import { handOverPausedMessage } from "./paused-message.js";
 import { normalizeWhatsAppSendResult } from "./send-result.js";
 import type { WhatsAppAttachedSocketSession } from "./socket-session.js";
+import { StaffChatLookupPendingError } from "./staff-chat-lookup.js";
+import { isStaffPauseEnabled } from "./staff-pause.js";
 import type { WebInboundCallbackMessage } from "./types.js";
 
 const INBOUND_CLOSE_DRAIN_TIMEOUT_MS = 5_000;
@@ -106,6 +109,10 @@ type WhatsAppMessageDeliveryOptions = {
   durableInboundQueue?: WhatsAppDurableInboundQueue;
 };
 
+function isOutboundDirectMessage(msg: WAMessage): boolean {
+  return msg.key?.fromMe === true && !msg.key.remoteJid?.endsWith("@g.us");
+}
+
 export function createWhatsAppMessageDeliveryCoordinator(options: WhatsAppMessageDeliveryOptions) {
   const inboundLogger = getChildLogger({ module: "web-inbound" });
   const inboundConsoleLog = createSubsystemLogger("gateway/channels/whatsapp").child("inbound");
@@ -149,6 +156,7 @@ export function createWhatsAppMessageDeliveryCoordinator(options: WhatsAppMessag
   });
   const normalizeInboundMessage = messageNormalizer.normalize;
   const shouldSkipRecentOutboundEcho = messageNormalizer.shouldSkipRecentOutboundEcho;
+  const isStaffPauseOn = () => isStaffPauseEnabled(options);
 
   const buildReadReceiptTarget = (
     inbound: WhatsAppNormalizedInboundMessage,
@@ -229,6 +237,19 @@ export function createWhatsAppMessageDeliveryCoordinator(options: WhatsAppMessag
   // Restart replay has no entry and re-normalizes from the persisted payload.
   type PreparedInbound = NonNullable<Awaited<ReturnType<typeof normalizeInboundMessage>>>;
   const preparedInboundByDurableId = new Map<string, Promise<PreparedInbound | null | undefined>>();
+  const normalizeUnderCurrentPauseSetting = async (
+    prepared: PreparedInbound | undefined,
+    msg: WAMessage,
+    receivedAt: number,
+  ): Promise<PreparedInbound | null> => {
+    if (prepared === undefined) {
+      return normalizeInboundMessage(msg, receivedAt);
+    }
+    if (prepared.kind !== "paused" || isStaffPauseOn()) {
+      return prepared;
+    }
+    return prepared.direction === "staff" ? null : normalizeInboundMessage(msg, receivedAt);
+  };
 
   const enqueueInboundMessage = async (
     msg: WAMessage,
@@ -442,8 +463,20 @@ export function createWhatsAppMessageDeliveryCoordinator(options: WhatsAppMessag
     if (prepared === null) {
       return "completed";
     }
-    const inbound = prepared ?? (await normalizeInboundMessage(msg, context.receivedAt));
+    const inbound = await normalizeUnderCurrentPauseSetting(prepared, msg, context.receivedAt);
     if (!inbound) {
+      return "completed";
+    }
+    if (inbound.kind === "paused") {
+      await handOverPausedMessage({
+        accountId: options.accountId,
+        message: msg.message ?? undefined,
+        paused: inbound,
+        skipStaleAppend: context.skipStaleAppend === true,
+        isStaffPauseOn,
+        logWarning: (message) =>
+          inboundLogger.warn({ message }, "whatsapp paused message handover"),
+      });
       return "completed";
     }
     if (
@@ -580,9 +613,19 @@ export function createWhatsAppMessageDeliveryCoordinator(options: WhatsAppMessag
       }
       if (result.kind === "durable" && result.queueResult.kind === "completed") {
         finishPreparation(undefined);
-        const inbound = await normalizeInboundMessage(msg, receivedAt);
-        if (inbound) {
-          await maybeMarkNonSelfChatReadReceipt(inbound, buildReadReceiptTarget(inbound));
+        const redelivered = isOutboundDirectMessage(msg)
+          ? null
+          : await normalizeInboundMessage(msg, receivedAt).catch((error: unknown) => {
+              if (!(error instanceof StaffChatLookupPendingError)) {
+                inboundLogger.warn(
+                  { error: error instanceof Error ? error.name : typeof error },
+                  "failed normalizing a redelivered WhatsApp inbound; no read receipt sent",
+                );
+              }
+              return null;
+            });
+        if (redelivered?.kind === "admitted") {
+          await maybeMarkNonSelfChatReadReceipt(redelivered, buildReadReceiptTarget(redelivered));
         }
       } else if (result.kind === "durable" && result.queueResult.kind === "accepted") {
         if (skipRecentOutboundEcho) {

@@ -19,7 +19,12 @@ import { createMockBaileys } from "../../../test/mocks/baileys.js";
 import { createWaSocket } from "./session.js";
 import * as baileys from "./session.runtime.js";
 
-vi.mock("./session.runtime.js", () => createMockBaileys().mod);
+vi.mock("./session.runtime.js", () => ({
+  ...createMockBaileys().mod,
+  fetchLatestWaWebVersion: vi
+    .fn<typeof import("baileys").fetchLatestWaWebVersion>()
+    .mockResolvedValue({ version: [1, 2, 3], isLatest: true }),
+}));
 
 // Public test-only proxy identity, distinct from the trusted upload origin.
 const proxyCertificate = `-----BEGIN CERTIFICATE-----

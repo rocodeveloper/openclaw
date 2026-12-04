@@ -40,6 +40,23 @@ export function resolveReconnectPolicy(overrides?: Partial<ReconnectPolicy>): Re
   return merged;
 }
 
+const CLIENT_VERSION_REJECTED_STATUS = 405;
+const CLIENT_VERSION_REJECTED_RETRY_MS = 5 * 60_000;
+
+export function resolveReconnectDelayMs(
+  policy: ReconnectPolicy,
+  attempts: number,
+  statusCode?: number,
+): number | null {
+  if (policy.maxAttempts <= 0 || attempts < policy.maxAttempts) {
+    return computeBackoff(policy, attempts);
+  }
+  if (statusCode === CLIENT_VERSION_REJECTED_STATUS) {
+    return Math.max(policy.maxMs, CLIENT_VERSION_REJECTED_RETRY_MS);
+  }
+  return null;
+}
+
 export { computeBackoff, sleepWithAbort };
 
 export function newConnectionId() {

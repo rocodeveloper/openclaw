@@ -264,14 +264,15 @@ describe("createWhatsAppSocketOperationTimeoutAdapter", () => {
     await expect(second).resolves.toMatchObject({ key: { id: "msg-2" } });
   });
 
-  it("releases the send queue after a socket operation timeout", async () => {
+  it("holds the send queue until a timed-out operation settles, then starts the next send", async () => {
     vi.useFakeTimers();
     const started = Promise.withResolvers<void>();
+    const hung = Promise.withResolvers<WAMessage | undefined>();
     const sendMessage = vi
       .fn<(jid: string, content: AnyMessageContent) => Promise<WAMessage | undefined>>()
       .mockImplementationOnce(async () => {
         started.resolve();
-        return await new Promise(() => {});
+        return await hung.promise;
       })
       .mockResolvedValueOnce({ key: { id: "msg-2" } } as WAMessage);
     const sock = {
@@ -299,6 +300,10 @@ describe("createWhatsAppSocketOperationTimeoutAdapter", () => {
 
     await vi.advanceTimersByTimeAsync(1_000);
     await firstRejection;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+
+    hung.reject(new Error("socket closed"));
     await expect(second).resolves.toMatchObject({ key: { id: "msg-2" } });
     expect(sendMessage).toHaveBeenCalledTimes(2);
     expect(vi.getTimerCount()).toBe(0);

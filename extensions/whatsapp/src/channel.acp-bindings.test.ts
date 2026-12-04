@@ -86,6 +86,20 @@ describe("WhatsApp configured ACP bindings", () => {
     );
   });
 
+  it.each([
+    { lid: "277038292303944@lid", peerId: "+277038292303944" },
+    { lid: "12345@lid", peerId: "+12345" },
+  ])("matches a binding keyed by $peerId for the LID conversation $lid", ({ lid, peerId }) => {
+    const resolved = resolveConfiguredAcpBindingRecord({
+      cfg: createCfg(peerId),
+      channel: "whatsapp",
+      accountId: "work",
+      conversationId: lid,
+    });
+
+    expect(resolved?.spec.conversationId).toBe(peerId);
+  });
+
   it("normalizes WhatsApp group JIDs for configured ACP binding lookup", () => {
     const resolved = resolveConfiguredAcpBindingRecord({
       cfg: createCfg("120363001234567890@g.us", "work", "group"),

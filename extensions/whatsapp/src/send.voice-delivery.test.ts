@@ -115,14 +115,14 @@ describe("WhatsApp gateway voice delivery", () => {
       .mockResolvedValueOnce({
         key: {
           id: "gateway-scoped-voice",
-          remoteJid: "1555@s.whatsapp.net",
+          remoteJid: "441134960555@s.whatsapp.net",
           fromMe: true,
         },
       } as WAMessage)
       .mockResolvedValueOnce({
         key: {
           id: "gateway-scoped-caption",
-          remoteJid: "1555@s.whatsapp.net",
+          remoteJid: "441134960555@s.whatsapp.net",
           fromMe: true,
         },
       } as WAMessage);
@@ -145,7 +145,7 @@ describe("WhatsApp gateway voice delivery", () => {
     });
     const onDeliveryResult = vi.fn();
 
-    const result = await sendMessageWhatsApp("+1555", "voice caption", {
+    const result = await sendMessageWhatsApp("+441134960555", "voice caption", {
       verbose: false,
       cfg: WHATSAPP_TEST_CFG,
       mediaUrl: "/tmp/gateway-voice.ogg",
@@ -154,22 +154,22 @@ describe("WhatsApp gateway voice delivery", () => {
 
     expect(result).toEqual({
       messageId: "gateway-scoped-voice",
-      toJid: "1555@s.whatsapp.net",
+      toJid: "441134960555@s.whatsapp.net",
     });
     expect(providerSendMessage).toHaveBeenCalledTimes(2);
-    expect(providerSendMessage).toHaveBeenNthCalledWith(1, "1555@s.whatsapp.net", {
+    expect(providerSendMessage).toHaveBeenNthCalledWith(1, "441134960555@s.whatsapp.net", {
       audio: voice,
       ptt: true,
       mimetype: "audio/ogg; codecs=opus",
     });
-    expect(providerSendMessage).toHaveBeenNthCalledWith(2, "1555@s.whatsapp.net", {
+    expect(providerSendMessage).toHaveBeenNthCalledWith(2, "441134960555@s.whatsapp.net", {
       text: "voice caption",
     });
     expect(listenerSendMessage).toHaveBeenCalledTimes(2);
     expect(onDeliveryResult).toHaveBeenCalledTimes(2);
     expect(onDeliveryResult).toHaveBeenNthCalledWith(1, {
       messageId: "gateway-scoped-voice",
-      toJid: "1555@s.whatsapp.net",
+      toJid: "441134960555@s.whatsapp.net",
       receipt: expect.objectContaining({
         platformMessageIds: ["gateway-scoped-voice"],
         parts: [
@@ -179,7 +179,7 @@ describe("WhatsApp gateway voice delivery", () => {
     });
     expect(onDeliveryResult).toHaveBeenNthCalledWith(2, {
       messageId: "gateway-scoped-caption",
-      toJid: "1555@s.whatsapp.net",
+      toJid: "441134960555@s.whatsapp.net",
       receipt: expect.objectContaining({
         platformMessageIds: ["gateway-scoped-caption"],
         parts: [
@@ -211,7 +211,7 @@ describe("WhatsApp gateway voice delivery", () => {
       });
     const onDeliveryResult = vi.fn();
 
-    const failure = await sendMessageWhatsApp("+1555", "voice note", {
+    const failure = await sendMessageWhatsApp("+441134960555", "voice note", {
       verbose: false,
       cfg: WHATSAPP_TEST_CFG,
       mediaUrl: "/tmp/voice.ogg",
@@ -249,7 +249,7 @@ describe("WhatsApp gateway voice delivery", () => {
         }),
       );
 
-    const failure = await sendMessageWhatsApp("+1555", "voice note", {
+    const failure = await sendMessageWhatsApp("+441134960555", "voice note", {
       verbose: false,
       cfg: WHATSAPP_TEST_CFG,
       mediaUrl: "/tmp/voice.ogg",
@@ -283,7 +283,7 @@ describe("WhatsApp gateway voice delivery", () => {
       fileName: media.fileName,
     });
 
-    await sendMessageWhatsApp("+1555", "voice note", {
+    await sendMessageWhatsApp("+441134960555", "voice note", {
       verbose: false,
       cfg: WHATSAPP_TEST_CFG,
       mediaUrl: `/tmp/${media.fileName}`,
@@ -301,11 +301,17 @@ describe("WhatsApp gateway voice delivery", () => {
     });
     expect(sendMessage).toHaveBeenNthCalledWith(
       1,
-      "+1555",
+      "+441134960555",
       "",
       Buffer.from("opus-output"),
       "audio/ogg; codecs=opus",
     );
-    expect(sendMessage).toHaveBeenNthCalledWith(2, "+1555", "voice note", undefined, undefined);
+    expect(sendMessage).toHaveBeenNthCalledWith(
+      2,
+      "+441134960555",
+      "voice note",
+      undefined,
+      undefined,
+    );
   });
 });
