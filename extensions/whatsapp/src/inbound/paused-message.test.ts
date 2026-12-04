@@ -53,7 +53,7 @@ describe("handOverPausedMessage", () => {
         paused: {
           kind: "paused",
           direction: "guest",
-          conversationId: "+441134960001",
+          conversationId: "+12025550001",
           messageId: `guest-${index}`,
           timestampMs: 0,
         },

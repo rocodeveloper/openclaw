@@ -73,7 +73,7 @@ describe("normalizeWhatsAppTarget", () => {
   });
 
   it("handles repeated prefixes", () => {
-    expect(normalizeWhatsAppTarget("whatsapp:whatsapp:+441134960123")).toBe("+441134960123");
+    expect(normalizeWhatsAppTarget("whatsapp:whatsapp:+12025550123")).toBe("+12025550123");
     expect(normalizeWhatsAppTarget("group:group:120@g.us")).toBeNull();
   });
 });
@@ -125,12 +125,12 @@ describe("normalizeWhatsAppAllowFromEntries", () => {
   it("normalizes prefixed numbers and preserves the wildcard", () => {
     expect(
       normalizeWhatsAppAllowFromEntries([
-        " whatsapp:+441134960123 ",
+        " whatsapp:+12025550123 ",
         "*",
-        "441134960124@s.whatsapp.net",
+        "12025550124@s.whatsapp.net",
         "277038292303944@lid",
       ]),
-    ).toEqual(["441134960123", "*", "441134960124", "277038292303944"]);
+    ).toEqual(["12025550123", "*", "12025550124", "277038292303944"]);
   });
 
   it("deduplicates entries after WhatsApp target normalization", () => {

@@ -13,7 +13,7 @@ const enabledConfig = {
 
 const reaction = {
   action: "react",
-  chatJid: "441134960123@s.whatsapp.net",
+  chatJid: "12025550123@s.whatsapp.net",
   messageId: "msg1",
   emoji: "✅",
 };
@@ -56,7 +56,7 @@ describe("handleWhatsAppAction", () => {
   it("adds reactions", async () => {
     await handleWhatsAppAction(reaction, enabledConfig);
     expectLastReactionSend({
-      chat: "+441134960123",
+      chat: "+12025550123",
       messageId: "msg1",
       emoji: "✅",
       accountId: DEFAULT_ACCOUNT_ID,
@@ -72,7 +72,7 @@ describe("handleWhatsAppAction", () => {
       enabledConfig,
     );
     expectLastReactionSend({
-      chat: "+441134960123",
+      chat: "+12025550123",
       messageId: "msg1",
       emoji: "",
       accountId: DEFAULT_ACCOUNT_ID,
@@ -88,7 +88,7 @@ describe("handleWhatsAppAction", () => {
       enabledConfig,
     );
     expectLastReactionSend({
-      chat: "+441134960123",
+      chat: "+12025550123",
       messageId: "msg1",
       emoji: "",
       accountId: DEFAULT_ACCOUNT_ID,
@@ -107,7 +107,7 @@ describe("handleWhatsAppAction", () => {
       enabledConfig,
     );
     expectLastReactionSend({
-      chat: "+441134960123",
+      chat: "+12025550123",
       messageId: "msg1",
       emoji: "🎉",
       accountId: "work",
@@ -195,7 +195,7 @@ describe("handleWhatsAppAction", () => {
           actions: { reactions: true },
           accounts: {
             work: {
-              allowFrom: ["441134960123@s.whatsapp.net"],
+              allowFrom: ["12025550123@s.whatsapp.net"],
             },
           },
         },
@@ -205,7 +205,7 @@ describe("handleWhatsAppAction", () => {
     await handleWhatsAppAction(reaction, cfg);
 
     expectLastReactionSend({
-      chat: "+441134960123",
+      chat: "+12025550123",
       messageId: "msg1",
       emoji: "✅",
       accountId: "work",

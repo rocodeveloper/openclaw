@@ -20,10 +20,10 @@ import {
   waitForPairingPromptSent,
 } from "./monitor-inbox.test-harness.js";
 
-const selfPhone = "+441134960123";
-const selfJid = "441134960123@s.whatsapp.net";
-const remotePhone = "+441134960999";
-const remoteJidOfGuest = "441134960999@s.whatsapp.net";
+const selfPhone = "+12025550123";
+const selfJid = "12025550123@s.whatsapp.net";
+const remotePhone = "+12025550999";
+const remoteJidOfGuest = "12025550999@s.whatsapp.net";
 
 function useSelfPhoneAsAccount() {
   getSock().user.id = selfJid;
@@ -485,18 +485,18 @@ describe("web monitor inbox", () => {
   it.each([
     {
       name: "device-qualified phone JIDs",
-      outboundJid: "441134960123:7@s.whatsapp.net",
+      outboundJid: "12025550123:7@s.whatsapp.net",
       echoedJid: selfJid,
     },
     {
       name: "legacy c.us phone JIDs",
-      outboundJid: "441134960123@c.us",
+      outboundJid: "12025550123@c.us",
       echoedJid: selfJid,
     },
     {
       name: "hosted phone JIDs",
-      outboundJid: "441134960555:7@hosted",
-      echoedJid: "441134960555:7@hosted",
+      outboundJid: "12025550555:7@hosted",
+      echoedJid: "12025550555:7@hosted",
     },
     {
       name: "hosted LID JIDs",
@@ -507,7 +507,7 @@ describe("web monitor inbox", () => {
       name: "phone aliases carried alongside direct LID echoes",
       outboundJid: selfJid,
       echoedJid: "777@lid",
-      echoedAlternateJid: "441134960123:8@s.whatsapp.net",
+      echoedAlternateJid: "12025550123:8@s.whatsapp.net",
     },
     {
       name: "LID aliases carried alongside direct phone echoes",
@@ -567,7 +567,7 @@ describe("web monitor inbox", () => {
       channels: {
         whatsapp: {
           selfChatMode: true,
-          allowFrom: ["+441134960555"],
+          allowFrom: ["+12025550555"],
         },
       },
       messages: DEFAULT_MESSAGES_CFG,
@@ -575,19 +575,19 @@ describe("web monitor inbox", () => {
 
     const { listener, sock } = await startInboxMonitor(vi.fn());
     sock.sendMessage.mockResolvedValueOnce({ key: { id: "scoped-hosted-echo" } });
-    await listener.sendMessage("441134960555:7@hosted", "gateway self echo");
+    await listener.sendMessage("12025550555:7@hosted", "gateway self echo");
 
     expect(
       isRecentOutboundMessage({
         accountId: "other-account",
-        remoteJid: "441134960555@s.whatsapp.net",
+        remoteJid: "12025550555@s.whatsapp.net",
         messageId: "scoped-hosted-echo",
       }),
     ).toBe(false);
     expect(
       isRecentOutboundMessage({
         accountId: "default",
-        remoteJid: "441134960555@s.whatsapp.net",
+        remoteJid: "12025550555@s.whatsapp.net",
         messageId: "other-message",
       }),
     ).toBe(false);

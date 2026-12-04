@@ -87,7 +87,7 @@ describe("WhatsApp configured ACP bindings", () => {
   });
 
   it.each([
-    { lid: "277038292303944@lid", peerId: "+277038292303944" },
+    { lid: "100000000303944@lid", peerId: "+100000000303944" },
     { lid: "12345@lid", peerId: "+12345" },
   ])("matches a binding keyed by $peerId for the LID conversation $lid", ({ lid, peerId }) => {
     const resolved = resolveConfiguredAcpBindingRecord({

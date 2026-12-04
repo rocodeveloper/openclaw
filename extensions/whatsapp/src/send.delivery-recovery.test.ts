@@ -110,7 +110,7 @@ describe("WhatsApp delivery recovery", () => {
       const result = await sendDurableMessageBatch({
         cfg: { channels: { whatsapp: { textChunkLimit: 160 } } },
         channel: "whatsapp",
-        to: "+441134960555",
+        to: "+12025550555",
         payloads: [{ text: `**${"x".repeat(340)}**` }],
         replyToId: "quoted",
         replyToMode: "first",
@@ -155,7 +155,7 @@ describe("WhatsApp delivery recovery", () => {
     const text = `**${"x".repeat(4_200)}**`;
     await whatsappChannelOutbound.sendPayload!({
       cfg: { channels: { whatsapp: { textChunkLimit: 160 } } },
-      to: "+441134960555",
+      to: "+12025550555",
       text,
       payload: { text },
       formatting: { textLimit: 80 },
@@ -245,7 +245,7 @@ describe("WhatsApp delivery recovery", () => {
     ) =>
       await whatsappChannelOutbound.sendPayload!({
         cfg,
-        to: "+441134960555",
+        to: "+12025550555",
         payload,
         text: payload.text ?? "",
         mediaAccess,
@@ -275,7 +275,7 @@ describe("WhatsApp delivery recovery", () => {
       mediaUrl: "fixture://voice.ogg",
       audioAsVoice: false,
     });
-    cacheInboundMessageMeta(accountId, "441134960555@s.whatsapp.net", "quoted-1", {
+    cacheInboundMessageMeta(accountId, "12025550555@s.whatsapp.net", "quoted-1", {
       body: "original quote",
       fromMe: false,
     });
@@ -290,16 +290,16 @@ describe("WhatsApp delivery recovery", () => {
     }).catch((error: unknown) => error);
 
     expect([textResult, captionlessResult, documentResult, voiceResult, quotedResult]).toEqual([
-      { channel: "whatsapp", messageId: "native-1", toJid: "441134960555@s.whatsapp.net" },
-      { channel: "whatsapp", messageId: "native-2", toJid: "441134960555@s.whatsapp.net" },
-      { channel: "whatsapp", messageId: "native-3", toJid: "441134960555@s.whatsapp.net" },
-      { channel: "whatsapp", messageId: "native-4", toJid: "441134960555@s.whatsapp.net" },
-      { channel: "whatsapp", messageId: "native-6", toJid: "441134960555@s.whatsapp.net" },
+      { channel: "whatsapp", messageId: "native-1", toJid: "12025550555@s.whatsapp.net" },
+      { channel: "whatsapp", messageId: "native-2", toJid: "12025550555@s.whatsapp.net" },
+      { channel: "whatsapp", messageId: "native-3", toJid: "12025550555@s.whatsapp.net" },
+      { channel: "whatsapp", messageId: "native-4", toJid: "12025550555@s.whatsapp.net" },
+      { channel: "whatsapp", messageId: "native-6", toJid: "12025550555@s.whatsapp.net" },
     ]);
     expect(socketSend.mock.calls).toEqual([
-      ["441134960555@s.whatsapp.net", { text: "plain text" }],
+      ["12025550555@s.whatsapp.net", { text: "plain text" }],
       [
-        "441134960555@s.whatsapp.net",
+        "12025550555@s.whatsapp.net",
         {
           document: Buffer.from("pdf"),
           fileName: "captionless.pdf",
@@ -308,7 +308,7 @@ describe("WhatsApp delivery recovery", () => {
         },
       ],
       [
-        "441134960555@s.whatsapp.net",
+        "12025550555@s.whatsapp.net",
         {
           document: Buffer.from("png"),
           fileName: "forced.png",
@@ -317,18 +317,18 @@ describe("WhatsApp delivery recovery", () => {
         },
       ],
       [
-        "441134960555@s.whatsapp.net",
+        "12025550555@s.whatsapp.net",
         { audio: Buffer.from("ogg"), ptt: true, mimetype: "audio/ogg; codecs=opus" },
       ],
-      ["441134960555@s.whatsapp.net", { text: "voice caption" }],
+      ["12025550555@s.whatsapp.net", { text: "voice caption" }],
       [
-        "441134960555@s.whatsapp.net",
+        "12025550555@s.whatsapp.net",
         { text: "quoted text" },
         {
           quoted: expect.objectContaining({
             key: expect.objectContaining({
               id: "quoted-1",
-              remoteJid: "441134960555@s.whatsapp.net",
+              remoteJid: "12025550555@s.whatsapp.net",
               fromMe: false,
             }),
             message: { conversation: "original quote" },
@@ -336,10 +336,10 @@ describe("WhatsApp delivery recovery", () => {
         },
       ],
       [
-        "441134960555@s.whatsapp.net",
+        "12025550555@s.whatsapp.net",
         { audio: Buffer.from("ogg"), ptt: true, mimetype: "audio/ogg; codecs=opus" },
       ],
-      ["441134960555@s.whatsapp.net", { text: "caption fails after voice acceptance" }],
+      ["12025550555@s.whatsapp.net", { text: "caption fails after voice acceptance" }],
     ]);
     expect(progress).toEqual([
       "native-1",
@@ -420,7 +420,7 @@ describe("WhatsApp delivery recovery", () => {
         const result = await sendDurableMessageBatch({
           cfg: { channels: { whatsapp: { textChunkLimit: 160 } } },
           channel: "whatsapp",
-          to: "+441134960555",
+          to: "+12025550555",
           payloads: [{ text: `**${"x".repeat(340)}**` }],
           signal: controller.signal,
           onDeliveryResult: () => {
@@ -445,7 +445,7 @@ describe("WhatsApp delivery recovery", () => {
       const initialResult = await sendDurableMessageBatch({
         cfg,
         channel: "whatsapp",
-        to: "+441134960555",
+        to: "+12025550555",
         payloads: [{ text: "queued before listener startup" }],
         durability: "required",
       });
@@ -482,7 +482,7 @@ describe("WhatsApp delivery recovery", () => {
 
       expect(sendMessage).toHaveBeenCalledTimes(1);
       expect(sendMessage).toHaveBeenCalledWith(
-        "+441134960555",
+        "+12025550555",
         "queued before listener startup",
         undefined,
         undefined,

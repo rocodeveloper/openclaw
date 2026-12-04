@@ -447,7 +447,7 @@ describe("paused_message hook during the WhatsApp staff pause", () => {
     configureStaffPause(30);
     const events = collectPausedMessages();
     await withInbox(async ({ listener, onMessage, sock }) => {
-      const replyJid = "441134960999@s.whatsapp.net";
+      const replyJid = "12025550999@s.whatsapp.net";
       sock.signalRepository.lidMapping.getPNForLID.mockResolvedValue(replyJid);
       sock.sendMessage.mockResolvedValueOnce({ key: { id: "gateway-reply" } });
       await listener.sendMessage(replyJid, "your table is ready");
@@ -467,7 +467,7 @@ describe("paused_message hook during the WhatsApp staff pause", () => {
       await waitForInboundWorkDrained();
 
       expect(events).toEqual([]);
-      expect(agentSenders(onMessage)).toEqual(["+441134960999"]);
+      expect(agentSenders(onMessage)).toEqual(["+12025550999"]);
     });
   });
 

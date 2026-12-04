@@ -57,15 +57,15 @@ describe("resolveWhatsAppOutboundTarget", () => {
   it("refuses a LID target that allowFrom lists only by its phone digits", () => {
     expect(
       resolveWhatsAppOutboundTarget({
-        to: "277038292303944@lid",
-        allowFrom: ["+277038292303944"],
+        to: "100000000303944@lid",
+        allowFrom: ["+100000000303944"],
         mode: "explicit",
       }),
     ).toEqual({
       ok: false,
       error: expect.objectContaining({
         message:
-          'Target "277038292303944@lid" is not listed in the configured WhatsApp allowFrom policy.',
+          'Target "100000000303944@lid" is not listed in the configured WhatsApp allowFrom policy.',
       }),
     });
   });
@@ -74,7 +74,7 @@ describe("resolveWhatsAppOutboundTarget", () => {
     expect(
       resolveWhatsAppOutboundTarget({
         to: PRIMARY_TARGET,
-        allowFrom: ["invalid", "+0001134960123"],
+        allowFrom: ["invalid", "+0000000000000"],
         mode: "implicit",
       }),
     ).toEqual({

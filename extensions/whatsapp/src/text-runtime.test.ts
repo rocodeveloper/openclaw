@@ -142,13 +142,13 @@ describe("toWhatsappJid", () => {
   });
 
   it.each([
-    { name: "a phone with a leading zero", target: "+0001134960123" },
-    { name: "a phone JID with a leading zero", target: "0001134960123@s.whatsapp.net" },
-    { name: "a phone with a letter", target: "+441134960123x4" },
+    { name: "a phone with a leading zero", target: "+0000000000000" },
+    { name: "a phone JID with a leading zero", target: "0000000000000@s.whatsapp.net" },
+    { name: "a phone with a letter", target: "+12025550123x4" },
     { name: "a hosted JID that is not E.164", target: "0000000@hosted" },
     {
       name: "a phone JID with a bad device suffix",
-      target: "441134960123:x1@s.whatsapp.net",
+      target: "12025550123:x1@s.whatsapp.net",
     },
   ])("refuses $name without naming it and keeps a LID JID", ({ target }) => {
     for (const toJid of [toWhatsappJid, toWhatsappJidWithLid]) {
