@@ -666,6 +666,16 @@ describe("WhatsApp staff pause across a gateway restart", () => {
 
 describe("paused_message hook during the WhatsApp staff pause", () => {
   installWebMonitorInboxUnitTestHooks();
+  beforeEach(() => {
+    const runtime = getWhatsAppRuntime();
+    const keyedStoreDir = runtime.state.resolveStateDir();
+    const openKeyedStore: PluginRuntime["state"]["openKeyedStore"] = (options) =>
+      createPluginStateKeyedStoreForTests("whatsapp", {
+        ...options,
+        env: { ...process.env, OPENCLAW_STATE_DIR: keyedStoreDir },
+      });
+    setWhatsAppRuntime({ ...runtime, state: { ...runtime.state, openKeyedStore } });
+  });
 
   afterEach(() => {
     resetGlobalHookRunner();
