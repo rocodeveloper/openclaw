@@ -3,6 +3,7 @@ import type {
   GroupMetadata,
   SignalDataTypeMap,
   SignalKeyStore,
+  WABrowserDescription,
   WAMessageKey,
   WAVersion,
   proto,
@@ -62,6 +63,10 @@ const WHATSAPP_WEBSOCKET_PROXY_TARGET = "https://mmg.whatsapp.net/";
 const CREDS_FLUSH_TIMEOUT_MESSAGE =
   "Queued WhatsApp creds save did not finish before auth bootstrap; skipping repair and continuing with primary creds.";
 const OPENCLAW_WHATSAPP_WEB_SOCKET_URL_ENV = "OPENCLAW_WHATSAPP_WEB_SOCKET_URL";
+const OPENCLAW_WHATSAPP_DEVICE_OS_ENV = "OPENCLAW_WHATSAPP_DEVICE_OS";
+const OPENCLAW_WHATSAPP_DEVICE_NAME_ENV = "OPENCLAW_WHATSAPP_DEVICE_NAME";
+const DEFAULT_WHATSAPP_DEVICE_OS = "openclaw";
+const DEFAULT_WHATSAPP_DEVICE_NAME = "cli";
 const LIVE_WA_WEB_VERSION_TIMEOUT_MS = 10_000;
 
 async function rejectUnsafeWebCredsPath(authDir: string): Promise<void> {
@@ -164,6 +169,18 @@ function resolveEnvWaWebSocketUrl(): string | undefined {
     throw new Error(`${OPENCLAW_WHATSAPP_WEB_SOCKET_URL_ENV} must use ws:// or wss://.`);
   }
   return url.toString();
+}
+
+function readEnvOrDefault(name: string, fallback: string): string {
+  return process.env[name]?.trim() || fallback;
+}
+
+function resolveEnvDeviceIdentity(): WABrowserDescription {
+  return [
+    readEnvOrDefault(OPENCLAW_WHATSAPP_DEVICE_OS_ENV, DEFAULT_WHATSAPP_DEVICE_OS),
+    readEnvOrDefault(OPENCLAW_WHATSAPP_DEVICE_NAME_ENV, DEFAULT_WHATSAPP_DEVICE_NAME),
+    VERSION,
+  ];
 }
 
 export async function createWaSocket(
@@ -299,7 +316,7 @@ async function createWaSocketInternal(
     version,
     logger,
     printQRInTerminal: false,
-    browser: ["openclaw", "cli", VERSION],
+    browser: resolveEnvDeviceIdentity(),
     syncFullHistory: false,
     fireInitQueries: receiveMode !== "directory",
     markOnlineOnConnect: false,
