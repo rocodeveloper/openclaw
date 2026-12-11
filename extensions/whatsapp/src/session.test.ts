@@ -3,6 +3,7 @@ import { EventEmitter } from "node:events";
 import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { VERSION } from "openclaw/plugin-sdk/cli-runtime";
 import { resetLogger, setLoggerOverride } from "openclaw/plugin-sdk/runtime-env";
 import {
   afterEach,
@@ -25,6 +26,8 @@ let createWaSocket: typeof import("./session.js").createWaSocket;
 let createWaDirectorySocket: typeof import("./session.js").createWaDirectorySocket;
 let formatError: typeof import("./session.js").formatError;
 const OPENCLAW_WHATSAPP_WEB_SOCKET_URL_ENV = "OPENCLAW_WHATSAPP_WEB_SOCKET_URL";
+const OPENCLAW_WHATSAPP_DEVICE_OS_ENV = "OPENCLAW_WHATSAPP_DEVICE_OS";
+const OPENCLAW_WHATSAPP_DEVICE_NAME_ENV = "OPENCLAW_WHATSAPP_DEVICE_NAME";
 let renderQrTerminalMock: ReturnType<typeof vi.fn>;
 let waitForWaConnection: typeof import("./session.js").waitForWaConnection;
 let waitForCredsSaveQueue: typeof import("./session.js").waitForCredsSaveQueue;
@@ -129,6 +132,7 @@ function readLastSocketOptions(): {
   keepAliveIntervalMs?: number;
   printQRInTerminal?: boolean;
   waWebSocketUrl?: string | URL;
+  browser?: readonly string[];
   logger?: { level?: string; trace?: unknown };
 } {
   const [options] = firstMockCall(
@@ -145,6 +149,7 @@ function readLastSocketOptions(): {
     keepAliveIntervalMs?: number;
     printQRInTerminal?: boolean;
     waWebSocketUrl?: string | URL;
+    browser?: readonly string[];
     logger?: { level?: string; trace?: unknown };
   };
 }
@@ -476,6 +481,26 @@ describe("web session", () => {
     });
 
     expect(readLastSocketOptions().waWebSocketUrl).toBe("ws://127.0.0.1:49154/ws/chat");
+  });
+
+  it.each([
+    { identity: "default", os: undefined, name: undefined, expected: ["openclaw", "cli"] },
+    {
+      identity: "custom",
+      os: " acme.example ",
+      name: " Acme ",
+      expected: ["acme.example", "Acme"],
+    },
+    { identity: "blank", os: "  ", name: "", expected: ["openclaw", "cli"] },
+    { identity: "OS-only", os: "acme.example", name: undefined, expected: ["acme.example", "cli"] },
+    { identity: "name-only", os: " ", name: "Acme", expected: ["openclaw", "Acme"] },
+  ])("advertises the $identity linked-device identity", async ({ os, name, expected }) => {
+    vi.stubEnv(OPENCLAW_WHATSAPP_DEVICE_OS_ENV, os);
+    vi.stubEnv(OPENCLAW_WHATSAPP_DEVICE_NAME_ENV, name);
+
+    await createWaSocket(false, false);
+
+    expect(readLastSocketOptions().browser).toEqual([...expected, VERSION]);
   });
 
   it("keeps one-argument callers on the old no-timeout wait policy", async () => {
