@@ -13,6 +13,7 @@ import {
 } from "../gateway/server-model-catalog.js";
 import { createGatewayRequestContext } from "../gateway/server-request-context.js";
 import { makeContextParams } from "../gateway/server-request-context.test-support.js";
+import { createSqliteReadOnlyWorkerScope } from "../infra/sqlite-readonly-worker.js";
 import {
   bindPluginMetadataSnapshotCache,
   createPluginCache,
@@ -44,6 +45,12 @@ import {
 } from "../plugins/runtime/generation-scope.js";
 import { createPluginRecord } from "../plugins/status.test-helpers.js";
 import { AsyncWorkScope, isAsyncWorkScopeActiveHere } from "../shared/async-work-scope.js";
+import * as discovery from "./agent-model-discovery.js";
+import {
+  createApiKeyCredential,
+  createAuthProfileStoreFixture,
+} from "./auth-profiles/credential-fixtures.test-support.js";
+import { saveAuthProfileStore } from "./auth-profiles/store-runtime.js";
 import type { RuntimeAuthProfileStore } from "./auth-profiles/types.js";
 import { PreparedModelRuntimeAuthPublicationOwner } from "./prepared-model-runtime-auth-publication.js";
 import {
@@ -59,6 +66,7 @@ import {
   publishPreparedModelRuntimeSnapshot,
   refreshPreparedModelRuntimeSnapshots,
   registerPreparedModelRuntimePublicationListener,
+  type PreparedModelRuntimeLease,
   type PreparedModelRuntimeSnapshot,
 } from "./prepared-model-runtime.js";
 import {
@@ -67,6 +75,7 @@ import {
 } from "./prepared-model-runtime.owner.js";
 import { retainPreparedPluginGeneration } from "./prepared-model-runtime.plugin-lifetime.js";
 import * as pluginLifetime from "./prepared-model-runtime.plugin-lifetime.js";
+import { AuthStorage } from "./sessions/auth-storage.js";
 
 const fixture = usePreparedModelRuntimeHarness({ label: "auth-generation-recovery" });
 const { mocks } = fixture;
@@ -352,6 +361,57 @@ describe("configured plugin generation recovery", () => {
 });
 
 describe("auth publication generation recovery", () => {
+  it("admits a reply with the rotated credential after the auth writer's SQLite scope closes", async () => {
+    mocks.usePersistedAuthProfiles = true;
+    mocks.resolveAmbientCredentials.mockReturnValue({
+      custom: { type: "api_key", key: "previous" },
+    });
+    const { resolveAgentDiscoveryAuthFacts } = await vi.importActual<
+      typeof import("./agent-auth-discovery.js")
+    >("./agent-auth-discovery.js");
+    using _ = vi
+      .spyOn(discovery, "discoverAuthStorageFacts")
+      .mockImplementation((agentDir, options) => {
+        if (!options?.preparedStore) {
+          throw new Error(`Missing prepared auth store for ${agentDir}`);
+        }
+        const facts = resolveAgentDiscoveryAuthFacts(agentDir, options);
+        return { ...facts, authStorage: AuthStorage.inMemory(facts.credentials) };
+      });
+    const save = (key: string) =>
+      saveAuthProfileStore(
+        createAuthProfileStoreFixture({ "custom:default": createApiKeyCredential("custom", key) }),
+        fixture.state.agentDir("default"),
+      );
+    save("previous");
+    const { snapshot } = await publishOwner();
+    const scope = createSqliteReadOnlyWorkerScope();
+    try {
+      scope.run(() => save("rotated"));
+      expect(snapshot.isCurrent()).toBe(false);
+    } finally {
+      await scope.close();
+    }
+
+    let lease: PreparedModelRuntimeLease | undefined;
+    try {
+      const dispatch = loadPublishedGatewayReplyDispatchRuntime({
+        agentId: "default",
+        demand: "interactive",
+        onRuntimeLease: (current) => {
+          lease = current;
+        },
+      });
+      await expect(dispatch).resolves.toMatchObject({ agentId: "default" });
+      expect(lease?.snapshot.createStores().authStorage.getAll().custom).toEqual({
+        type: "api_key",
+        key: "rotated",
+      });
+    } finally {
+      await lease?.[Symbol.asyncDispose]();
+    }
+  });
+
   it("preserves the retirement reason when an auth gate settles after its owner retires", async () => {
     const { snapshot } = await publishOwner();
     const owner = resolvePreparedModelRuntimeOwnerBySnapshot(snapshot)!;
