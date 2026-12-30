@@ -45,7 +45,6 @@ import {
 } from "../plugins/runtime/generation-scope.js";
 import { createPluginRecord } from "../plugins/status.test-helpers.js";
 import { AsyncWorkScope, isAsyncWorkScopeActiveHere } from "../shared/async-work-scope.js";
-import { resolveAgentCredentialMapFromStore } from "./agent-auth-credentials.js";
 import * as discovery from "./agent-model-discovery.js";
 import {
   createApiKeyCredential,
@@ -364,15 +363,20 @@ describe("configured plugin generation recovery", () => {
 describe("auth publication generation recovery", () => {
   it("admits a reply with the rotated credential after the auth writer's SQLite scope closes", async () => {
     mocks.usePersistedAuthProfiles = true;
+    mocks.resolveAmbientCredentials.mockReturnValue({
+      custom: { type: "api_key", key: "previous" },
+    });
+    const { resolveAgentDiscoveryAuthFacts } = await vi.importActual<
+      typeof import("./agent-auth-discovery.js")
+    >("./agent-auth-discovery.js");
     using _ = vi
       .spyOn(discovery, "discoverAuthStorageFacts")
       .mockImplementation((agentDir, options) => {
-        const store = options?.preparedStore;
-        if (!store) {
+        if (!options?.preparedStore) {
           throw new Error(`Missing prepared auth store for ${agentDir}`);
         }
-        const credentials = resolveAgentCredentialMapFromStore(store);
-        return { store, credentials, authStorage: AuthStorage.inMemory(credentials) };
+        const facts = resolveAgentDiscoveryAuthFacts(agentDir, options);
+        return { ...facts, authStorage: AuthStorage.inMemory(facts.credentials) };
       });
     const save = (key: string) =>
       saveAuthProfileStore(
